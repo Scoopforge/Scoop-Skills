@@ -1,4 +1,4 @@
-BUILDERS = {
+r"""BUILDERS = {
     "github_portable_zip": _b_github_portable_zip,
     "github_nsis_7z": _b_github_nsis_7z,
     "github_innosetup": _b_github_innosetup,
@@ -42,3 +42,4 @@ LINT_RULES = OrderedDict(
         ("W105", _rule_W105),
     ]
 )
+"""

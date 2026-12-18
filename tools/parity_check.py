@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Consistency gate for the unified scoop-manifest skill.
+"""Consistency gate for the unified scoop-create skill.
 
 The skill is one package with three runtime bucket profiles. This gate replaces
 the old fork-parity checker: instead of comparing byte-identical copies, it
@@ -10,6 +10,7 @@ both READMEs index the single package.
 Pure filesystem + stdlib + the skill's own library; no network, no $Scoop writes.
 Exit 0 = consistent, 1 = drift/damage.
 """
+
 from __future__ import annotations
 
 import re
@@ -17,7 +18,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PKG = ROOT / "scoop-manifest"
+PKG = ROOT / "scoop-create"
 PROFILES = ("main-plus", "extras-plus", "extras-cn")
 EXPECTED = {
     "main-plus": {"recipes": 18, "rules": 25},
@@ -29,32 +30,37 @@ EXPECTED = {
 def _read(rel: str) -> str:
     try:
         return (ROOT / rel).read_text(encoding="utf-8")
-    except (FileNotFoundError, IsADirectoryError):
+    except FileNotFoundError, IsADirectoryError:
         return ""
 
 
 def check_structure() -> list[str]:
     required = [
-        "scoop-manifest/SKILL.md",
-        "scoop-manifest/scripts/sm_core.py",
-        "scoop-manifest/scripts/sm_lib.py",
-        "scoop-manifest/scripts/scoop_manifest.py",
-        "scoop-manifest/scripts/sm_selftest.py",
-        "scoop-manifest/scripts/profiles/catalog_loader.py.txt",
-        "scoop-manifest/assets/recipes-common.jsonc",
-        "scoop-manifest/references/lint-rules.md",
+        "scoop-create/SKILL.md",
+        "scoop-create/scripts/sm_core.py",
+        "scoop-create/scripts/sm_lib.py",
+        "scoop-create/scripts/sm_fragment.py",
+        "scoop-create/scripts/scoop_manifest.py",
+        "scoop-create/scripts/sm_selftest.py",
+        "scoop-create/scripts/profiles/catalog_loader.py",
+        "scoop-create/assets/recipes-common.jsonc",
+        "scoop-create/references/lint-rules.md",
     ]
     for profile in PROFILES:
-        required.append(f"scoop-manifest/assets/recipes-{profile}.jsonc")
+        required.append(f"scoop-create/assets/recipes-{profile}.jsonc")
         if profile == "extras-plus":
             continue  # the baseline profile has no override fragments
-        required.extend([
-            f"scoop-manifest/scripts/profiles/{profile}.py.txt",
-            f"scoop-manifest/scripts/profiles/{profile}/rebind.py.txt",
-            f"scoop-manifest/scripts/cli_profiles/{profile}.py.txt",
-            f"scoop-manifest/scripts/selftest_profiles/{profile}.py.txt",
-        ])
-    return [f"[structure] missing {rel}" for rel in required if not (ROOT / rel).is_file()]
+        required.extend(
+            [
+                f"scoop-create/scripts/profiles/{profile}.py",
+                f"scoop-create/scripts/profiles/{profile}/rebind.py",
+                f"scoop-create/scripts/cli_profiles/{profile}.py",
+                f"scoop-create/scripts/selftest_profiles/{profile}.py",
+            ]
+        )
+    return [
+        f"[structure] missing {rel}" for rel in required if not (ROOT / rel).is_file()
+    ]
 
 
 def check_runtime() -> list[str]:
@@ -81,8 +87,7 @@ def check_runtime() -> list[str]:
                 f"expected {want['recipes']}"
             )
         missing_builders = [
-            r["id"] for r in catalog["recipes"]
-            if r.get("builder") not in L.BUILDERS
+            r["id"] for r in catalog["recipes"] if r.get("builder") not in L.BUILDERS
         ]
         if missing_builders:
             failures.append(f"[catalog] {profile}: no builder for {missing_builders}")
@@ -97,12 +102,14 @@ def check_runtime() -> list[str]:
 
 def check_docs() -> list[str]:
     failures: list[str] = []
-    skill = _read("scoop-manifest/SKILL.md")
+    skill = _read("scoop-create/SKILL.md")
     if not skill:
         return ["[docs] SKILL.md is missing or unreadable"]
     name = re.search(r"^name:\s*(\S+)", skill, re.MULTILINE)
-    if not name or name.group(1) != "scoop-manifest":
-        failures.append(f"[docs] frontmatter name is {name.group(1) if name else '<missing>'}")
+    if not name or name.group(1) != "scoop-create":
+        failures.append(
+            f"[docs] frontmatter name is {name.group(1) if name else '<missing>'}"
+        )
     refs = sorted(p.name for p in (PKG / "references").glob("*.md"))
     missing = [r for r in refs if r not in skill]
     if missing:
@@ -115,11 +122,12 @@ def check_docs() -> list[str]:
     if jsons:
         failures.append(f"[docs] non-manifest .json in package: {jsons}")
     # Each profile's rule set must be documented in its own reference section.
-    rules_doc = _read("scoop-manifest/references/lint-rules.md")
+    rules_doc = _read("scoop-create/references/lint-rules.md")
     for profile in PROFILES:
         match = re.search(
             rf"^## {re.escape(profile)}\s*$(.*?)(?=^## |\Z)",
-            rules_doc, re.MULTILINE | re.DOTALL,
+            rules_doc,
+            re.MULTILINE | re.DOTALL,
         )
         if not match:
             failures.append(f"[docs] lint-rules.md has no {profile} section")
@@ -140,8 +148,11 @@ def check_inventory() -> list[str]:
         if not text:
             failures.append(f"[inventory] {rel} missing")
             continue
-        if "### scoop-manifest" not in text or "[`scoop-manifest`](#scoop-manifest)" not in text:
-            failures.append(f"[inventory] {rel} does not index scoop-manifest")
+        if (
+            "### scoop-create" not in text
+            or "[`scoop-create`](#scoop-create)" not in text
+        ):
+            failures.append(f"[inventory] {rel} does not index scoop-create")
         for old in ("scoop-main-plus", "scoop-extras-plus", "scoop-extras-cn"):
             if f"[`{old}`](#" in text:
                 failures.append(f"[inventory] {rel} still indexes retired {old}")

@@ -1,5 +1,5 @@
 ---
-name: scoop-manifest
+name: scoop-create
 description: >
   Generate, update and lint Scoop manifests in the main-plus, extras-plus and
   extras-cn buckets (bucket/*.json): scaffold from recipes, bump version, rehash,
@@ -104,7 +104,9 @@ Baseline and known findings are bucket-specific; see `references/lint-rules.md`.
 | Language rules | English | English | CJK descriptions exempt from English wording and period rules |
 
 The profile is injected at runtime: `scripts/sm_core.py` holds the shared library;
-`scripts/profiles/<bucket>.py.txt` holds that bucket's overrides;
+`scripts/profiles/<bucket>.py` holds that bucket's overrides as a single `r'''...'''`
+string, unwrapped by `scripts/sm_fragment.py` before `exec` (ruff/ty see a string
+literal, not code; `sm_selftest` compiles every fragment to catch syntax errors);
 `assets/recipes-common.jsonc` plus `assets/recipes-<bucket>.jsonc` form the catalog.
 `BUILDERS` and `LINT_RULES` are rebound after injection so they point at the active
 profile's functions.

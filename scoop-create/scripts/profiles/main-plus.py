@@ -1,4 +1,4 @@
-# Profile fragment: main-plus. Executed into sm_lib's namespace.
+r'''# Profile fragment: main-plus. Executed into sm_lib's namespace.
 USER_AGENT = "scoop-main-plus-skill/1.0 (+https://github.com/Scoopforge/Main-Plus)"
 
 
@@ -351,10 +351,30 @@ def _request_headers(url: str) -> dict[str, str]:
     return headers
 
 
+class _TokenSafeRedirect(urllib.request.HTTPRedirectHandler):
+    """Strip Authorization when a redirect crosses to a different host.
+
+    urllib copies request headers onto the redirect target (only content
+    headers are dropped). Without this guard a 30x from api.github.com to a
+    CDN or an attacker-controlled host would forward GITHUB_TOKEN / GH_TOKEN.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None and urlsplit(req.full_url).hostname != urlsplit(
+            newurl
+        ).hostname:
+            redirected.remove_header("Authorization")
+        return redirected
+
+
+_TOKEN_OPENER = urllib.request.build_opener(_TokenSafeRedirect)
+
+
 def http_get(url: str, timeout: int = 30) -> bytes:
     request = urllib.request.Request(url, headers=_request_headers(url))
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read()
+    with _TOKEN_OPENER.open(request, timeout=timeout) as response:
+        return _read_capped(response, url)
 
 
 def sha256_url(url: str, timeout: int = 120) -> str:
@@ -362,7 +382,7 @@ def sha256_url(url: str, timeout: int = 120) -> str:
     clean = url.split("#", 1)[0]
     request = urllib.request.Request(clean, headers=_request_headers(clean))
     digest = hashlib.sha256()
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with _TOKEN_OPENER.open(request, timeout=timeout) as response:
         while True:
             chunk = response.read(1 << 20)
             if not chunk:
@@ -1006,3 +1026,4 @@ def insert_summary_row(
     )
 
 
+'''

@@ -1,217 +1,11 @@
-"""Unified Scoop manifest skill self-check (offline).
-
-python scripts/sm_selftest.py                    # all three profiles
-python scripts/sm_selftest.py --bucket extras-cn # one profile
-python scripts/sm_selftest.py --verbose           # print every detail
-"""
-
-from __future__ import annotations
-
-import argparse
-import json
-import os
-import re
-import sys
-import tempfile
-from collections import OrderedDict
-from pathlib import Path
-
-# Let the script run from any cwd: the shared library sits next to it
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import sm_lib as L
-
-# Windows consoles default to a non-UTF-8 codepage, which mangles non-ASCII output
-L.use_utf8_stdio()
-
-
-def _activate(profile: str) -> None:
-    """Activate a bucket profile and inject its self-check overrides."""
-    globals().update(_BASE_GLOBALS)
-    L.activate(profile)
-    fragment = (
-        Path(__file__).resolve().parent
-        / "selftest_profiles" / f"{profile}.py.txt"
-    )
-    if fragment.exists():
-        exec(compile(fragment.read_text(encoding="utf-8"), str(fragment), "exec"), globals())
-
-
-def _section(text: str, profile: str) -> str:
-    match = re.search(
-        rf"^## {re.escape(profile)}\s*$(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL
-    )
-    return match.group(1) if match else ""
-
-
-def check_unified_docs(check: Checker, profile: str) -> None:
-    """Document consistency across the merged, bucket-sectioned package."""
-    print("\n[docs] unified package consistency")
-    root = L.skill_root()
-    skill = root / "SKILL.md"
-    text = skill.read_text(encoding="utf-8") if skill.is_file() else ""
-    name = re.search(r"^name:\s*(\S+)", text, re.MULTILINE)
-    check.expect(
-        bool(name) and name.group(1) == root.name,
-        "SKILL.md name matches the package directory",
-        f"{name.group(1) if name else '<missing>'} vs {root.name}",
-    )
-    refs = L.references_dir()
-    missing = [
-        p.name for p in sorted(refs.glob("*.md")) if p.name not in text
-    ]
-    check.expect(not missing, "SKILL.md indexes every reference", ", ".join(missing))
-
-    jsons = [
-        p.relative_to(root).as_posix()
-        for p in root.rglob("*.json")
-        if "__pycache__" not in p.parts
-    ]
-    check.expect(not jsons, "no non-manifest .json in the package", ", ".join(jsons))
-
-    catalog = L.load_recipes()
-    recipe_ids = {r["id"] for r in catalog["recipes"]}
-    rules_path = refs / "lint-rules.md"
-    rule_text = _section(
-        rules_path.read_text(encoding="utf-8"), profile
-    ) if rules_path.is_file() else ""
-    documented = {
-        m.group(1): (m.group(2), m.group(3))
-        for m in re.finditer(
-            r"^\|\s*([EW]\d{3})\s*\|\s*(Error|Warning)\s*\|\s*(.+?)\s*\|\s*$",
-            rule_text, re.MULTILINE,
-        )
-    }
-    code_ids = set(L.RULES)
-    check.expect(
-        code_ids == set(documented),
-        f"lint-rules.md covers every {profile} rule",
-        f"missing {sorted(code_ids - set(documented))}; "
-        f"extra {sorted(set(documented) - code_ids)}",
-    )
-    drift = []
-    for rule, (severity, title) in L.RULES.items():
-        if rule in documented:
-            want = "Error" if severity == "error" else "Warning"
-            if documented[rule] != (want, title):
-                drift.append(rule)
-    check.expect(not drift, "rule severity and wording match", ", ".join(drift))
-
-    recipes_path = refs / "recipes.md"
-    recipe_text = _section(
-        recipes_path.read_text(encoding="utf-8"), profile
-    ) if recipes_path.is_file() else ""
-    headings = set(re.findall(r"^###\s+(.+?)\s*$", recipe_text, re.MULTILINE))
-    check.expect(
-        recipe_ids <= headings,
-        f"recipes.md covers every {profile} recipe",
-        f"missing {sorted(recipe_ids - headings)}",
-    )
-
-DUMMY = {
-    "name": "selftest-app",
-    "version": "9.9.9",
-    "desc": "Selftest placeholder application",
-    "homepage": "https://example.com",
-    "license": "MIT",
-    "url": "https://example.com/app-9.9.9.zip",
-    "url64": "https://example.com/app-9.9.9-x64.zip",
-    "url_arm64": "https://example.com/app-9.9.9-arm64.zip",
-    "hash": "0" * 64,
-    "hash64": "0" * 64,
-    "hash_arm64": "1" * 64,
-    "repo_url": "https://github.com/example/app",
-    "shortcut_exe": "app.exe",
-    "shortcut_name": "App",
-    "bin_exe": "app.exe",
-    "bin_alias": "app",
-    "persist": "data",
-    "notes": "Selftest notes.",
-    "suggest": "extras/7zip",
-    "depends": "scoopforge/comfyui",
-    "installer_script": 'Start-Process -Wait "$dir\\setup.exe"',
-    "uninstaller_script": 'Remove-Item "$dir\\leftover" -Recurse -Force',
-    "post_install": "Write-Host 'done'",
-    "pre_install": 'Remove-Item "$dir\\updater" -Force -Recurse',
-    "extract_dir": "app-9.9.9",
-    "extract_to": "app",
-    "nsis_payload": "app-64.7z",
-    "msi_mode": "extract",
-    "msi_args": ["/qn"],
-    "psmodule_name": "SelftestModule",
-    "psmodule_path": "lib",
-    "extra_urls": ["https://example.com/helper.ps1"],
-    "extra_hashes": ["2" * 64],
-    "env_add_path": "bin",
-    "env_set": {"APP_HOME": "$dir"},
-    "bin_entries": ["a.exe", ["b.exe", "b"]],
-    "shortcut_entries": [["a.exe", "App"], ["b.exe", "App\\B"]],
-    "comment": "Selftest comment.",
-    "checkver_url": "https://example.com/downloads",
-    "checkver_regex": "app-([\\d.]+)-x64\\.zip",
-    "checkver_jsonpath": "$.tag_name",
-    "checkver_xpath": "/pkg/version",
-    "checkver_replace": "${version}",
-    "checkver_reverse": True,
-    "checkver_script": ["return 'app-9.9.9-x64.zip'"],
-    "checkver_sourceforge": "example/app",
-    "checkver_useragent": "Mozilla/5.0 (selftest)",
-    "au_hash_url": "https://example.com/app-9.9.9.sha256",
-    "au_hash_regex": "$sha256\\s+$basename",
-    "url_au": "https://example.com/app-$version.zip",
-}
-
-# A drive-letter path pointing at a Scoop root -- the very thing the package must
-# never contain, because the target is read from the environment at run time. The
-# lookbehind keeps a URL scheme ("https://...") from counting as a drive letter.
-HARDCODED_SCOOP_ROOT = re.compile(r"(?<![A-Za-z])[A-Za-z]:[\\/](?![\\/])[^\s]*[Ss]coop")
-
-
-class Checker:
-    def __init__(self, verbose: bool):
-        self.verbose = verbose
-        self.failures: list[str] = []
-        self.warnings: list[str] = []
-
-    def ok(self, title: str, detail: str = "") -> None:
-        print(f"  ✓ {title}" + (f"  {detail}" if detail else ""))
-        if self.verbose and detail:
-            print(f"      {detail}")
-
-    def fail(self, title: str, detail: str = "") -> None:
-        self.failures.append(f"{title} {detail}".strip())
-        print(f"  ✗ {title}" + (f"  {detail}" if detail else ""))
-
-    def warn(self, title: str, detail: str = "") -> None:
-        self.warnings.append(f"{title} {detail}".strip())
-        print(f"  ! {title}" + (f"  {detail}" if detail else ""))
-
-    def expect(self, condition: bool, title: str, detail: str = "") -> bool:
-        if condition:
-            self.ok(title, detail)
-        else:
-            self.fail(title, detail)
-        return condition
-
-
+r'''# Self-check overrides for main-plus.
 def check_recipes(check: Checker) -> None:
-    print("\n[1] recipe catalog <-> builders consistency")
+    print("\n[1] recipe catalog, builders and architecture policy")
     catalog = L.load_recipes()
     param_docs = catalog.get("param_docs", {})
     recipes = catalog["recipes"]
     check.expect(
         bool(recipes), "recipe catalog is not empty", f"{len(recipes)} recipes"
-    )
-
-    stray_json = sorted(
-        path.relative_to(L.skill_root()).as_posix()
-        for path in L.skill_root().rglob("*")
-        if path.is_file() and path.suffix == ".json"
-    )
-    check.expect(
-        not stray_json,
-        "no .json file in the package (the CI manifest gate would validate it)",
-        ", ".join(stray_json) if stray_json else "recipes-common.jsonc",
     )
 
     ids = [r["id"] for r in recipes]
@@ -253,74 +47,68 @@ def check_recipes(check: Checker) -> None:
         not unimplemented, "no orphan builders", ", ".join(unimplemented) or "0"
     )
 
-
-def check_paths(check: Checker) -> None:
-    print("\n[2] bucket resolution ($Scoop, no hard-coded root)")
-    root = L.skill_root()
-    text_files = [
-        root / "SKILL.md",
-        *sorted((root / "assets").glob("*.jsonc")),
-        *sorted((root / "references").glob("*.md")),
-        *sorted((root / "scripts").glob("*.py")),
-    ]
-    hard: list[str] = [
-        f"{path.name}: {match.group(0)}"
-        for path in text_files
-        for match in HARDCODED_SCOOP_ROOT.finditer(path.read_text(encoding="utf-8"))
-    ]
+    # 32bit was deliberately dropped: this bucket ships 64bit and arm64 only, so
+    # the whitelist, the parameter maps and every recipe must agree on that.
     check.expect(
-        not hard,
-        "no hard-coded Scoop root in the package ($Scoop / $SCOOP is read at run time)",
-        "; ".join(hard) if hard else f"{len(text_files)} files scanned",
+        list(L.ARCH_ORDER) == ["64bit", "arm64"],
+        "the architecture whitelist is 64bit + arm64",
+        ", ".join(L.ARCH_ORDER),
+    )
+    stale_maps = sorted(
+        key
+        for mapping in (L.ARCH_PARAM, L.ARCH_HASH_PARAM)
+        for key in mapping
+        if key not in L.ARCH_ORDER
+    )
+    check.expect(
+        not stale_maps,
+        "every url/hash parameter map key is a supported architecture",
+        ", ".join(stale_maps),
+    )
+    for value in ("32bit", "64bit+32bit"):
+        try:
+            L.arch_list(value)
+        except L.SmError:
+            check.ok(f"arch_list rejects {value!r}")
+        else:
+            check.fail(f"arch_list accepted {value!r}, but 32bit is not supported")
+    try:
+        pair = L.arch_list("64bit+arm64")
+    except L.SmError as exc:
+        check.fail("arch_list rejects the supported pair 64bit+arm64", str(exc))
+    else:
+        check.expect(
+            pair == ["64bit", "arm64"],
+            "arch_list still accepts 64bit+arm64",
+            ", ".join(pair),
+        )
+
+    params = {
+        key
+        for recipe in recipes
+        for key in (*recipe.get("required", []), *recipe.get("optional", []))
+    }
+    check.expect(
+        not {k for k in params if k.endswith("32")},
+        "no recipe declares a 32bit parameter",
+        ", ".join(sorted(k for k in params if k.endswith("32"))),
+    )
+    check.expect(
+        "url_arm64" in params and "hash_arm64" in params,
+        "arm64 survived the 32bit removal",
+        f"{len([k for k in params if k.endswith('arm64')])} arm64 parameters declared",
     )
 
-    with tempfile.TemporaryDirectory() as tmp:
-        installed = Path(tmp) / L.BUCKETS_SUBDIR / L.BUCKET_NAME
-        (installed / "bucket").mkdir(parents=True)
-        (installed / "README.md").write_text("# stub\n", encoding="utf-8")
-        saved = {name: os.environ.get(name) for name in L.SCOOP_ENV_VARS}
-        for name in L.SCOOP_ENV_VARS:
-            os.environ[name] = tmp
-        try:
-            resolved = L.find_repo_root()
-            check.expect(
-                resolved == installed.resolve(),
-                "$env:Scoop/buckets/extras-plus is the default target",
-                str(resolved),
-            )
-            outside = root.parent.parent
-            if L.is_bucket_root(outside):
-                check.expect(
-                    L.find_repo_root(outside) == outside.resolve(),
-                    "--repo overrides the environment",
-                    str(outside),
-                )
-            else:
-                check.warn(
-                    "--repo override not exercised: the package is not inside a bucket repo",
-                    str(outside),
-                )
-            try:
-                L.find_repo_root(Path(tmp))
-                rejected = False
-            except L.SmError:
-                rejected = True
-            check.expect(
-                rejected, "--repo rejects a directory that is not a bucket root"
-            )
-        finally:
-            for name, value in saved.items():
-                if value is None:
-                    os.environ.pop(name, None)
-                else:
-                    os.environ[name] = value
-
-
 def check_render(check: Checker) -> None:
-    print("\n[3] recipe rendering (offline, virtual parameters)")
+    print("\n[2] recipe rendering (offline, virtual parameters)")
     catalog = L.load_recipes()
     for recipe in catalog["recipes"]:
-        spec = dict(DUMMY)
+        # Render from the recipe's own declared parameters only: if a builder
+        # needs something that neither `required` nor `optional` mentions, that
+        # is a catalog bug and this group is where it should surface.
+        declared = set(recipe.get("required", [])) | set(recipe.get("optional", []))
+        spec = {key: value for key, value in DUMMY.items() if key in declared}
+        spec["name"] = "selftest-app"
         spec["recipe"] = recipe["id"]
         try:
             manifest = L.build_manifest(spec)
@@ -349,13 +137,15 @@ def check_render(check: Checker) -> None:
                 f"{recipe['id']} top-level key order is not canonical", f"{keys}"
             )
             continue
-        check.ok(f"{recipe['id']}", f"{len(keys)} top-level fields")
-
+        check.ok(
+            f"{recipe['id']}",
+            f"{len(keys)} top-level fields from {len(spec) - 2} declared parameters",
+        )
 
 def check_repo(check: Checker, repo: Path) -> None:
     bucket = L.bucket_dir(repo)
     files = sorted(bucket.glob("*.json"))
-    print(f"\n[4] repo round-trip consistency ({repo.name})")
+    print(f"\n[5] repo round-trip consistency ({repo.name})")
     if not files:
         check.fail("no manifests under bucket/")
         return
@@ -374,7 +164,7 @@ def check_repo(check: Checker, repo: Path) -> None:
     else:
         check.ok(f"{len(files)} manifests round-trip byte-identically")
 
-    print("\n[5] README summary table round-trip")
+    print("\n[6] README summary table round-trip")
     readme_path = repo / "README.md"
     if not readme_path.is_file():
         check.warn("no README.md at the repo root, skipping")
@@ -418,20 +208,32 @@ def check_repo(check: Checker, repo: Path) -> None:
         detail if mismatched else "the centering algorithm matches this repo exactly",
     )
 
-    updated, _msg = L.insert_summary_row(
-        text, tables[0].section, "__selftest__", "https://example.com"
-    )
+    probe = {L.APP_COLUMN: L.app_cell("__selftest__", "https://example.com")}
+    updated, _msg = L.insert_summary_row(text, tables[0].section, probe)
     check.expect(
         updated != text, "inserting a row changes the text (the write path works)"
     )
-    _reverted, _msg2 = L.insert_summary_row(
-        updated, tables[0].section, "__selftest__", "https://example.com"
-    )
+    _reverted, _msg2 = L.insert_summary_row(updated, tables[0].section, probe)
     check.expect(_reverted == updated, "inserting the same row twice is idempotent")
 
+    # This repo's table is App / Language / Auto-Update ?, so a row builder that
+    # assumed the Extras-Plus trio would quietly move the language into the
+    # auto-update cell. Re-syncing an untouched row must be a byte-for-byte no-op.
+    if tables[0].rows:
+        first = list(tables[0].rows[0])
+        again, _msg3 = L.insert_summary_row(
+            text, tables[0].section, {L.APP_COLUMN: first[0]}
+        )
+        after = list(L.parse_summary(again)[0].rows[0])
+        ok = again == text and after == first
+        check.expect(
+            ok,
+            "re-syncing a row is a no-op, so unowned columns survive",
+            "" if ok else f"{first} -> {after}",
+        )
 
 def check_lint_baseline(check: Checker, repo: Path) -> None:
-    print("\n[6] full lint baseline")
+    print("\n[7] full lint baseline")
     readme = (
         (repo / "README.md").read_text(encoding="utf-8")
         if (repo / "README.md").is_file()
@@ -467,9 +269,8 @@ def check_lint_baseline(check: Checker, repo: Path) -> None:
     else:
         check.ok("the existing bucket has no error-level findings")
 
-
 def check_docs(check: Checker) -> None:
-    print("\n[7] docs <-> code consistency")
+    print("\n[3] skill package consistency")
     refs = L.references_dir()
     catalog = L.load_recipes()
     recipe_ids = [r["id"] for r in catalog["recipes"]]
@@ -614,62 +415,112 @@ def check_docs(check: Checker) -> None:
         "; ".join(stale),
     )
 
+def _mkrepo(path: Path) -> None:
+    """The minimum that satisfies is_repo_root(): a bucket/ dir and a README.md."""
+    (path / "bucket").mkdir(parents=True, exist_ok=True)
+    (path / "README.md").write_text("# fake repo\n", encoding="utf-8")
+
+def check_paths(check: Checker) -> None:
+    """The $Scoop contract: read from the environment, never expanded into the skill."""
+    print("\n[4] path resolution policy")
+
+    # Nothing in the package may hold the resolved path. The same package has to
+    # work on a machine where Scoop lives elsewhere, so a literal here is a latent
+    # bug rather than a default worth keeping.
+    literal = re.compile(r"[A-Za-z]:[\\/].*[\\/]buckets[\\/]")
+    baked: list[str] = []
+    for source in sorted(L.skill_root().rglob("*")):
+        if not source.is_file() or source.suffix not in {".md", ".py", ".jsonc"}:
+            continue
+        for lineno, line in enumerate(
+            source.read_text(encoding="utf-8").splitlines(), 1
+        ):
+            if literal.search(line):
+                baked.append(f"{source.relative_to(L.skill_root())}:{lineno}")
+    check.expect(
+        not baked,
+        "no expanded $Scoop path is baked into the skill",
+        ", ".join(baked) if baked else "$Scoop appears only as the variable",
+    )
+
+    check.expect(
+        L.DEFAULT_BUCKET_NAME == "main-plus",
+        "the global fallback names this bucket",
+        L.DEFAULT_BUCKET_NAME,
+    )
+
+    # Behaviour, on a throwaway tree: the cwd wins, and $Scoop is the fallback.
+    with tempfile.TemporaryDirectory(prefix="scoop-main-plus-selftest-") as tmp:
+        scratch = Path(tmp)
+        env_repo = scratch / "scoop" / "buckets" / L.DEFAULT_BUCKET_NAME
+        cwd_repo = scratch / "checkout"
+        no_repo = scratch / "bare"
+        _mkrepo(env_repo)
+        _mkrepo(cwd_repo)
+        no_repo.mkdir()
+
+        saved = {name: os.environ.pop(name, None) for name in L.SCOOP_ENV_VARS}
+        started_in = Path.cwd()
+        try:
+            os.environ["SCOOP"] = str(scratch / "scoop")
+            os.chdir(cwd_repo)
+            via_cwd = L.find_repo_root()
+            os.chdir(no_repo)
+            via_env = L.find_repo_root()
+        except L.SmError as exc:
+            check.fail("find_repo_root() resolves a bucket without --repo", str(exc))
+            via_cwd = via_env = None
+        finally:
+            os.chdir(started_in)
+            os.environ.pop("SCOOP", None)
+            for name, value in saved.items():
+                if value is not None:
+                    os.environ[name] = value
+
+        check.expect(
+            via_cwd == cwd_repo,
+            "the cwd walk-up beats the $Scoop fallback",
+            str(via_cwd),
+        )
+        check.expect(
+            via_env == env_repo,
+            "with no bucket above the cwd it falls back to $Scoop/buckets/main-plus",
+            str(via_env),
+        )
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        prog="sm_selftest.py", description="unified Scoop manifest skill self-check"
+        prog="sm_selftest.py", description="scoop-main-plus skill self-check"
     )
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument(
-        "--bucket",
-        default="all",
-        help="main-plus, extras-plus, extras-cn or all (default: all)",
+        "--repo",
+        help="bucket repo root; without it the cwd is walked upwards and then "
+        "$Scoop/buckets/main-plus is used",
     )
-    parser.add_argument("--repo", help="bucket repo root override")
     args = parser.parse_args()
 
-    if args.bucket == "all":
-        profiles = list(L.PROFILES)
-    elif args.bucket in L.PROFILES:
-        profiles = [args.bucket]
-    else:
-        raise SystemExit(f"error: unknown bucket {args.bucket!r}")
+    check = Checker(args.verbose)
+    print("scoop-main-plus skill self-check")
+    print(f"skill package: {L.skill_root()}")
 
-    failures = 0
-    for profile in profiles:
-        _activate(profile)
-        check = Checker(args.verbose)
-        print(f"\n{profile} skill self-check")
-        print(f"skill package: {L.skill_root()}")
+    check_recipes(check)
+    check_render(check)
+    check_docs(check)
+    check_paths(check)
 
-        check_recipes(check)
-        check_paths(check)
-        check_render(check)
-        if profile == "extras-cn":
-            check_readme_parser(check)
+    try:
+        repo = L.find_repo_root(Path(args.repo) if args.repo else None)
+    except L.SmError as exc:
+        check.warn("no bucket repo found, skipping repo-level checks", str(exc))
+        repo = None
+    if repo is not None:
+        check_repo(check, repo)
+        check_lint_baseline(check, repo)
 
-        try:
-            repo = L.find_repo_root(Path(args.repo) if args.repo else None)
-        except L.SmError as exc:
-            check.warn("no bucket repo found, skipping repo-level checks", str(exc))
-            repo = None
-        if repo is not None:
-            check_repo(check, repo)
-            check_lint_baseline(check, repo)
-
-        check_unified_docs(check, profile)
-        print("\n" + "-" * 56)
-        print(f"{profile}: {len(check.failures)} failures, {len(check.warnings)} warnings")
-        for line in check.failures:
-            print(f"  failure: {line}")
-        failures += len(check.failures)
-    return 1 if failures else 0
-
-
-# Snapshot the baseline definitions so switching profiles never leaves a previous
-# profile's overrides behind (the extras-plus profile has no fragment file).
-_BASE_GLOBALS = dict(globals())
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    print("\n" + "-" * 56)
+    print(f"{len(check.failures)} failures, {len(check.warnings)} warnings")
+    for line in check.failures:
+        print(f"  failure: {line}")
+    return 1 if check.failures else 0
+'''

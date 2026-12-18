@@ -4,44 +4,36 @@ Generated from the three scoop-* forks: definitions that are byte-identical
 in all three live here once. Profile-specific overrides are injected at
 runtime by sm_lib.activate(); do not import this module directly.
 """
+
 from __future__ import annotations
 
 import contextlib
-
 import difflib
-
 import hashlib
-
 import json
-
 import os
-
 import re
-
 import sys
-
 import tempfile
-
+import unicodedata
 import urllib.error
-
 import urllib.request
-
 from collections import OrderedDict
-
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
-
 from pathlib import Path
-
 from typing import Any
-
-from collections.abc import Mapping
-
 from urllib.parse import urlsplit
 
-import unicodedata
-
-from collections.abc import Sequence
-
+# The four names in __all__ are consumed by the profile fragments that
+# sm_lib.activate() exec()s into this namespace. Ruff cannot see that use from
+# this file alone, so declaring them as re-exports keeps F401 from firing.
+__all__ = [
+    "Mapping",
+    "Sequence",
+    "unicodedata",
+    "urlsplit",
+]
 
 
 USER_AGENT = "scoop-extras-plus/1.0 (+https://github.com/Scoopforge/Extras-Plus)"
@@ -1046,10 +1038,24 @@ def build_manifest(spec: dict) -> OrderedDict:
     return builder(merged)
 
 
+# Upper bound for checkver / API probe responses. These endpoints return small
+# JSON or HTML snippets; a hostile or misrouted URL must not let response.read()
+# allocate an unbounded buffer. Downloads that hash a payload use sha256_url().
+MAX_HTTP_BYTES = 8 << 20  # 8 MiB
+
+
+def _read_capped(response, url: str, limit: int = MAX_HTTP_BYTES) -> bytes:
+    """Read at most ``limit`` bytes; raise SmError if the body is larger."""
+    data = response.read(limit + 1)
+    if len(data) > limit:
+        raise SmError(f"HTTP response from {url} exceeds {limit} bytes")
+    return data
+
+
 def http_get(url: str, timeout: int = 30) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read()
+        return _read_capped(response, url)
 
 
 def sha256_url(url: str, timeout: int = 120) -> str:
@@ -1974,23 +1980,37 @@ REPO_SCAN_EXCLUDE_DIRS = frozenset(
 )
 
 
+# A file larger than this is not a plausible manifest, doc or README. Bounding
+# the read keeps one stray archive or binary blob from dominating a full-tree
+# W112 pass; the scan is still O(tree size) by design, but each file is cheap.
+SCAN_MAX_BYTES = 8 << 20  # 8 MiB
+
+
 def _read_text_bytes(path: Path) -> bytes | None:
     """Bytes of a UTF-8, NUL-free text file; None if unreadable or not text.
 
-    Classifies the file and returns its content in a single read, so callers
-    that need the bytes (the line-ending scan) never pay for a second read the
-    way ``_is_text_file`` + ``read_bytes`` did.
+    Skips empty and oversized files before reading, so a large binary is never
+    loaded in full just to be rejected. ASCII files skip the UTF-8 decode
+    entirely; non-ASCII files are validated once. Callers that need the bytes
+    (the line-ending scan) pay for a single read.
     """
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return None
+    if size == 0 or size > SCAN_MAX_BYTES:
+        return None
     try:
         data = path.read_bytes()
     except OSError:
         return None
     if b"\x00" in data:
         return None
-    try:
-        data.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
+    if not data.isascii():
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
     return data
 
 
@@ -2234,5 +2254,3 @@ def insert_summary_row(
     return newline.join(
         out
     ) + newline, f"{action} README row in section '{section}': {name}"
-
-

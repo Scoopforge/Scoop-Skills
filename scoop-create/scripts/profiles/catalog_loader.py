@@ -1,4 +1,4 @@
-# Runtime overlay loader: merges the shared catalog with the active profile's
+r"""# Runtime overlay loader: merges the shared catalog with the active profile's
 # additions. Executed after the profile fragment so the original function globals
 # (assets_dir, _validate_catalog, SmError, ...) remain unchanged.
 def _load_recipes_catalog() -> tuple[dict, dict[str, dict]]:
@@ -50,3 +50,4 @@ def _load_recipes_catalog() -> tuple[dict, dict[str, dict]]:
     index = {item["id"]: item for item in catalog["recipes"]}
     _recipes_cache = (catalog, index)
     return _recipes_cache
+"""

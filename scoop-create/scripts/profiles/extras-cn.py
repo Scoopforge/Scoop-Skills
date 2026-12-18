@@ -1,4 +1,4 @@
-# Profile fragment: extras-cn. Executed into sm_lib's namespace.
+r'''# Profile fragment: extras-cn. Executed into sm_lib's namespace.
 USER_AGENT = "scoop-extras-cn-skill/1.0 (+https://github.com/Scoopforge/Extras-CN)"
 
 
@@ -648,3 +648,4 @@ def insert_summary_row(
     ) + newline, f"{action} README row in section '{section}': {name}"
 
 
+'''

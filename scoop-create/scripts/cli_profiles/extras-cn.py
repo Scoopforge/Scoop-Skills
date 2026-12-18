@@ -1,4 +1,4 @@
-# CLI overrides for extras-cn. Executed into scoop_manifest's namespace.
+r'''# CLI overrides for extras-cn. Executed into scoop_manifest's namespace.
 REPO_HELP = (
     "bucket repo root (default: $env:Scoop/buckets/extras-cn, else the "
     "nearest ancestor holding bucket/ and README.md)"
@@ -596,3 +596,4 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+'''

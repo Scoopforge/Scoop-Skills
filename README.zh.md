@@ -1,8 +1,8 @@
-# scoop-skills
+# Scoop-Skills
 
 [English](README.md)
 
-针对 Scoop bucket 的 Agent Skill。它们把「上游发了新包」或「上游发了新版本」变成一条命令，也是这三个 bucket 能持续自动跟版本的原因。
+针对 Scoop bucket 的 Agent Skill，它把「上游发了新包」或「上游发了新版本」变成一条命令。
 
 设计原则、实现取舍、算法细节与流程图收在下文的[设计](#设计)一章，目录表末列可逐个直达对应小节。
 
@@ -40,25 +40,25 @@ scoop install <app>    # 包名见各 bucket README 的汇总表
 
 ## 给 Agent 装 skill
 
-仓库现在只有**一个**包：`scoop-manifest`。三个 bucket 是运行时 profile，而不是三个 skill：每条命令通过 `--bucket <main-plus|extras-plus|extras-cn>` 选择目标。包是自包含的——只用标准库，没有包外共享文件。
+每条命令通过 `--bucket <main-plus|extras-plus|extras-cn>` 选择目标。
 
 | 层级   | 路径                                          | 可用范围     |
 | :----- | :-------------------------------------------- | :----------- |
-| 用户级 | `~/.workbuddy/skills/scoop-manifest/`         | 本机所有项目 |
-| 项目级 | `<project>/.workbuddy/skills/scoop-manifest/` | 仅该项目     |
+| 用户级 | `~/.workbuddy/skills/scoop-create/`         | 本机所有项目 |
+| 项目级 | `<project>/.workbuddy/skills/scoop-create/` | 仅该项目     |
 
 ```bash
-cp -r scoop-manifest ~/.workbuddy/skills/scoop-manifest
+cp -r scoop-create ~/.workbuddy/skills/scoop-create
 ```
 
 ```powershell
 # Windows：目录 junction 不需要管理员权限
-New-Item -ItemType Junction -Path "$env:USERPROFILE\.workbuddy\skills\scoop-manifest" -Target "<repo>\scoop-manifest"
+New-Item -ItemType Junction -Path "$env:USERPROFILE\.workbuddy\skills\scoop-create" -Target "<repo>\scoop-create"
 ```
 
 ```bash
 # macOS / Linux
-ln -s "<repo>/scoop-manifest" ~/.workbuddy/skills/scoop-manifest
+ln -s "<repo>/scoop-create" ~/.workbuddy/skills/scoop-create
 ```
 
 旧的 `scoop-main-plus`、`scoop-extras-plus`、`scoop-extras-cn` 三个包已退役：升级时请同时从仓库和全局 skill 目录移除。
@@ -67,7 +67,7 @@ ln -s "<repo>/scoop-manifest" ~/.workbuddy/skills/scoop-manifest
 
 触发词对三个 bucket 通用：*scoop manifest、generate / update / lint manifest、checkver、autoupdate、hash、version bump、Excavator*，再加上 bucket 名。因为一个 skill 服务三个目标，**请求里要点名 bucket**。
 
-### scoop-manifest
+### scoop-create
 
 ```text
 给 main-plus 加上新版 ripgrep 的 manifest。
@@ -133,7 +133,7 @@ flowchart TD
 
 ## 一致性闸门
 
-旧的 fork 闸门比对三份副本。新闸门校验一个包、三个 profile：必需文件、每个 profile 能否激活、配方数量与 builder 覆盖、规则数（25/23/23）、E012 是否只在 main-plus 启用、文档索引、无 `.json` 守卫，以及两份 README 的包索引。
+闸门校验一个包、三个 profile：必需文件、每个 profile 能否激活、配方数量与 builder 覆盖、规则数（25/23/23）、E012 是否只在 main-plus 启用、文档索引、无 `.json` 守卫，以及两份 README 的包索引。
 
 ```bash
 python tools/parity_check.py     # 0 = 一致，1 = 有漂移
@@ -144,16 +144,10 @@ python tools/parity_check.py     # 0 = 一致，1 = 有漂移
 ## 维护 skill
 
 ```bash
-python scoop-manifest/scripts/scoop_manifest.py --bucket extras-plus lint --rules
-python scoop-manifest/scripts/scoop_manifest.py --bucket extras-cn upd --all --checkver --apply --rehash
-python scoop-manifest/scripts/sm_selftest.py --bucket all
+python scoop-create/scripts/scoop_manifest.py --bucket extras-plus lint --rules
+python scoop-create/scripts/scoop_manifest.py --bucket extras-cn upd --all --checkver --apply --rehash
+python scoop-create/scripts/sm_selftest.py --bucket all
 python tools/parity_check.py
 ```
 
 新增配方：加进 `assets/recipes-common.jsonc` 或对应 bucket 增量，在 `sm_lib` 注册 builder，写进 `references/recipes.md`，然后跑自检。新增规则：同时改 `sm_lib` 与 `references/lint-rules.md`。正文放 `.md`、数据放 `.jsonc`，包内绝不写机器本地路径。
-
-## 目录
-
-| 包                                  | 一句话                              | 设计          |
-| :---------------------------------- | :---------------------------------- | :------------ |
-| [`scoop-manifest`](#scoop-manifest) | 一个 skill 覆盖三个 bucket manifest | [设计](#设计) |
