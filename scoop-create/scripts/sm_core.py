@@ -1,8 +1,9 @@
 """Shared core of the Scoop manifest forge.
 
 Generated from the three scoop-* forks: definitions that are byte-identical
-in all three live here once. Profile-specific overrides are injected at
-runtime by sm_lib.activate(); do not import this module directly.
+in all three live here once. sm_lib.activate() executes this module and the
+active profile's fragments in one shared module namespace, so overrides
+replace these definitions before the namespace is exposed to callers.
 """
 
 from __future__ import annotations
@@ -15,28 +16,18 @@ import os
 import re
 import sys
 import tempfile
-import unicodedata
 import urllib.error
 import urllib.request
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
-
-# The four names in __all__ are consumed by the profile fragments that
-# sm_lib.activate() exec()s into this namespace. Ruff cannot see that use from
-# this file alone, so declaring them as re-exports keeps F401 from firing.
-__all__ = [
-    "Mapping",
-    "Sequence",
-    "unicodedata",
-    "urlsplit",
-]
-
 
 USER_AGENT = "scoop-extras-plus/1.0 (+https://github.com/Scoopforge/Extras-Plus)"
+
+# Set per activation by sm_lib.activate() before the fragments run; declared
+# here so catalog_loader.py can import it with the other core globals.
+ACTIVE_PROFILE: str = ""
 
 
 class SmError(Exception):

@@ -4,46 +4,14 @@
 
 针对 Scoop bucket 的 Agent Skill，它把「上游发了新包」或「上游发了新版本」变成一条命令。
 
-设计原则、实现取舍、算法细节与流程图收在下文的[设计](#设计)一章，目录表末列可逐个直达对应小节。
-
-- **只想装软件**的 Scoop 用户不需要本仓库任何文件，直接看 [Scoop 用户快速开始](#scoop-用户快速开始)
-- **想参与维护 bucket** 的读者，skill 的安装与调用在其后。
-
-## Scoop 用户快速开始
-
-前提是本机已安装 [Scoop](https://scoop.sh)；尚未安装的话，在 PowerShell 里执行 `irm get.scoop.sh | iex`。三条命令添加三个 bucket：
-
-```powershell
-scoop bucket add main-plus   https://github.com/Scoopforge/Main-Plus
-scoop bucket add extras-plus https://github.com/Scoopforge/Extras-Plus
-scoop bucket add extras-cn   https://github.com/Scoopforge/Extras-CN
-```
-
-添加之后它们与官方 bucket 无异，直接装即可：
-
-```powershell
-scoop install <app>    # 包名见各 bucket README 的汇总表
-```
-
-按需选择要添加哪个：
-
-| Bucket        | 定位                                                           | 适合谁                                 |
-| :------------ | :------------------------------------------------------------- | :------------------------------------- |
-| `main-plus`   | 官方 `main` 的 CLI 增强：几乎全部走 `bin` 分发，键序与规范从严 | 命令行工具用户                         |
-| `extras-plus` | 官方 `extras` 的桌面应用补充：快捷方式为主，英文 README        | 在 extras 里找不到的 GUI 应用的用户    |
-| `extras-cn`   | 中文向：汇总表带中文显示名，另设「开源镜像」分区与纯文本镜像表 | 中文用户，以及需要镜像、网络受限的用户 |
-
-绝大多数包带 `checkver` 与 `autoupdate`，版本由 bucket 的 Excavator 自动跟随上游提交；包清单与逐包说明以各 bucket 仓库 README 的汇总表为准，本 README 不复制数字，以免过期。
-
-- **想要 bucket 里没有的包，或发现版本落后？** 去对应 bucket 仓库提 issue。
-- **想直接提 PR？** 用下面的 skill 在本地生成或升格 manifest——写入前规则引擎会先过一遍 lint，CI 会挑的格式问题大多在提交前就被拦下。
+设计原则、实现取舍、算法细节与流程图收在下文的[设计](#设计)一章；skill 本体见 [`scoop-create`](#scoop-create) 小节。
 
 ## 给 Agent 装 skill
 
 每条命令通过 `--bucket <main-plus|extras-plus|extras-cn>` 选择目标。
 
-| 层级   | 路径                                          | 可用范围     |
-| :----- | :-------------------------------------------- | :----------- |
+| 层级   | 路径                                        | 可用范围     |
+| :----- | :------------------------------------------ | :----------- |
 | 用户级 | `~/.workbuddy/skills/scoop-create/`         | 本机所有项目 |
 | 项目级 | `<project>/.workbuddy/skills/scoop-create/` | 仅该项目     |
 

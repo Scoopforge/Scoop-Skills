@@ -44,3 +44,7 @@ convention = "numpy"
 case-sensitive = true
 combine-as-imports = true
 force-wrap-aliases = true
+
+[tool.ty.environment]
+# scripts insert their own directory into sys.path at runtime; mirror that here
+extra-paths = ["scoop-create/scripts"]

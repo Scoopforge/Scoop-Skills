@@ -1,4 +1,68 @@
-r'''# Profile fragment: main-plus. Executed into sm_lib's namespace.
+# Profile fragment: main-plus. Executed into sm_lib's namespace.
+
+import difflib
+import hashlib
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+from collections import OrderedDict
+from collections.abc import Mapping
+from copy import deepcopy
+from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from sm_core import (
+        ARCH_HASH_PARAM,
+        ARCH_ORDER,
+        ARCH_PARAM,
+        CHECKVER_ORDER,
+        SCOOP_ENV_VARS,
+        _PARSE_SUMMARY_MEMO_MAX,
+        SmError,
+        _LintState,
+        _apply_bin,
+        _apply_shortcut,
+        _b_api_jsonpath,
+        _b_github_asset_jsonpath,
+        _b_github_exe_installer,
+        _b_github_git_clone,
+        _b_github_innosetup,
+        _b_github_msi,
+        _b_github_nsis_7z,
+        _b_github_portable_zip,
+        _b_github_source_archive,
+        _b_non_github_single,
+        _b_portable_multifile,
+        _b_powershell_gallery,
+        _b_redirect_arch,
+        _b_webpage_regex,
+        _base,
+        _finish,
+        _pick,
+        _place_urls,
+        _py_pattern,
+        _read_capped,
+        _render_table,
+        _repo_from_manifest,
+        _sorted_by,
+        _split_row,
+        _validate_catalog,
+        assets_dir,
+        github_repo_of,
+        jsonpath_get,
+        load_recipes,
+        readme_app_names,
+        recipe_by_id,
+    )
+
+    # Bound by sm_core at activation; the memo holds this fragment's SummaryTable.
+    _parse_summary_memo: OrderedDict[str, list[SummaryTable]]
+    _recipes_cache: tuple[dict, dict[str, dict]] | None
+
 USER_AGENT = "scoop-main-plus-skill/1.0 (+https://github.com/Scoopforge/Main-Plus)"
 
 
@@ -352,19 +416,22 @@ def _request_headers(url: str) -> dict[str, str]:
 
 
 class _TokenSafeRedirect(urllib.request.HTTPRedirectHandler):
-    """Strip Authorization when a redirect crosses to a different host.
+    """Strip Authorization when a redirect crosses host or downgrades to http.
 
     urllib copies request headers onto the redirect target (only content
     headers are dropped). Without this guard a 30x from api.github.com to a
     CDN or an attacker-controlled host would forward GITHUB_TOKEN / GH_TOKEN.
+    A hostname-only check still leaks on https -> http to the same host, so
+    the scheme must be https as well.
     """
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if redirected is not None and urlsplit(req.full_url).hostname != urlsplit(
-            newurl
-        ).hostname:
-            redirected.remove_header("Authorization")
+        if redirected is not None:
+            old = urlsplit(req.full_url)
+            new = urlsplit(newurl)
+            if new.hostname != old.hostname or new.scheme != "https":
+                redirected.remove_header("Authorization")
         return redirected
 
 
@@ -1024,6 +1091,3 @@ def insert_summary_row(
         newline.join(out) + newline,
         f"{action} README row in section '{section}': {label}",
     )
-
-
-'''

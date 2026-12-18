@@ -1,4 +1,18 @@
-r'''# Self-check overrides for main-plus.
+# Self-check overrides for main-plus.
+
+import json
+import os
+import re
+import tempfile
+from collections import OrderedDict
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import sm_lib as L
+    from sm_selftest import DUMMY, Checker
+
+
 def check_recipes(check: Checker) -> None:
     print("\n[1] recipe catalog, builders and architecture policy")
     catalog = L.load_recipes()
@@ -99,6 +113,7 @@ def check_recipes(check: Checker) -> None:
         f"{len([k for k in params if k.endswith('arm64')])} arm64 parameters declared",
     )
 
+
 def check_render(check: Checker) -> None:
     print("\n[2] recipe rendering (offline, virtual parameters)")
     catalog = L.load_recipes()
@@ -141,6 +156,7 @@ def check_render(check: Checker) -> None:
             f"{recipe['id']}",
             f"{len(keys)} top-level fields from {len(spec) - 2} declared parameters",
         )
+
 
 def check_repo(check: Checker, repo: Path) -> None:
     bucket = L.bucket_dir(repo)
@@ -232,6 +248,7 @@ def check_repo(check: Checker, repo: Path) -> None:
             "" if ok else f"{first} -> {after}",
         )
 
+
 def check_lint_baseline(check: Checker, repo: Path) -> None:
     print("\n[7] full lint baseline")
     readme = (
@@ -269,156 +286,12 @@ def check_lint_baseline(check: Checker, repo: Path) -> None:
     else:
         check.ok("the existing bucket has no error-level findings")
 
-def check_docs(check: Checker) -> None:
-    print("\n[3] skill package consistency")
-    refs = L.references_dir()
-    catalog = L.load_recipes()
-    recipe_ids = [r["id"] for r in catalog["recipes"]]
-
-    # lint-rules.md ↔ RULES
-    rules_doc = refs / "lint-rules.md"
-    if not rules_doc.is_file():
-        check.fail("references/lint-rules.md is missing")
-    else:
-        text = rules_doc.read_text(encoding="utf-8")
-        documented: dict[str, tuple[str, str]] = {}
-        for match in re.finditer(
-            r"^\|\s*([EW]\d{3})\s*\|\s*(Error|Warning)\s*\|\s*(.+?)\s*\|\s*$",
-            text,
-            re.MULTILINE,
-        ):
-            documented[match.group(1)] = (match.group(2), match.group(3))
-        code_ids = set(L.RULES)
-        doc_ids = set(documented)
-        check.expect(
-            code_ids == doc_ids,
-            "lint-rules.md covers every rule",
-            f"missing {sorted(code_ids - doc_ids)}; extra {sorted(doc_ids - code_ids)}"
-            if code_ids != doc_ids
-            else f"{len(code_ids)} rules",
-        )
-        drift = []
-        for rule, (severity, title) in L.RULES.items():
-            if rule not in documented:
-                continue
-            doc_severity, doc_title = documented[rule]
-            want = "Error" if severity == "error" else "Warning"
-            if doc_severity != want or doc_title != title:
-                drift.append(rule)
-        check.expect(
-            not drift,
-            "rule severity and wording match the code",
-            "; ".join(drift) if drift else "",
-        )
-
-    # recipes.md ↔ recipes.jsonc
-    recipes_doc = refs / "recipes.md"
-    if not recipes_doc.is_file():
-        check.fail("references/recipes.md is missing")
-    else:
-        text = recipes_doc.read_text(encoding="utf-8")
-        headings = re.findall(r"^##\s+(.+?)\s*$", text, re.MULTILINE)
-        doc_ids = [h for h in headings if h in recipe_ids]
-        missing = [rid for rid in recipe_ids if rid not in doc_ids]
-        extra = [h for h in headings if h not in recipe_ids and h != "Adding a recipe"]
-        check.expect(
-            not missing,
-            "recipes.md covers every recipe",
-            f"missing {missing}" if missing else f"{len(recipe_ids)} recipes",
-        )
-        check.expect(
-            not extra,
-            "recipes.md has no extra sections",
-            ", ".join(extra) if extra else "",
-        )
-
-    # manifest-fields.md exists
-    check.expect(
-        (refs / "manifest-fields.md").is_file(), "references/manifest-fields.md exists"
-    )
-
-    # coverage.md documents where the recipes come from and what is still uncovered
-    check.expect((refs / "coverage.md").is_file(), "references/coverage.md exists")
-
-    # SKILL.md is the only index a reader gets, so every reference file must be
-    # listed there by its backticked path, and no pointer may dangle. A file that
-    # is never listed is dead weight: nothing loads it.
-    skill_text = (L.skill_root() / "SKILL.md").read_text(encoding="utf-8")
-    pointed = set(re.findall(r"`references/([A-Za-z0-9._-]+\.md)`", skill_text))
-    on_disk = {path.name for path in refs.glob("*.md")}
-    check.expect(
-        pointed == on_disk,
-        "SKILL.md indexes every reference, and every pointer resolves",
-        f"dangling {sorted(pointed - on_disk)}; unlisted {sorted(on_disk - pointed)}"
-        if pointed != on_disk
-        else f"{len(on_disk)} files",
-    )
-
-    # SKILL.md frontmatter matches the directory name
-    skill_file = L.skill_root() / "SKILL.md"
-    if not skill_file.is_file():
-        check.fail("SKILL.md is missing")
-        return
-    text = skill_file.read_text(encoding="utf-8")
-    match = re.search(r"^name:\s*(\S+)\s*$", text, re.MULTILINE)
-    check.expect(
-        match is not None and match.group(1) == L.skill_root().name,
-        "SKILL.md name equals the skill directory name",
-        f"name={match.group(1) if match else 'missing'}, dir={L.skill_root().name}",
-    )
-    missing_commands = [
-        cmd for cmd in ("generate", "update", "lint") if cmd not in text
-    ]
-    check.expect(
-        not missing_commands,
-        "SKILL.md documents the three trigger commands",
-        f"missing {missing_commands}" if missing_commands else "",
-    )
-
-    gotchas_doc = refs / "gotchas.md"
-    entry_count = (
-        len(re.findall(r"^- ", gotchas_doc.read_text(encoding="utf-8"), re.MULTILINE))
-        if gotchas_doc.is_file()
-        else -1
-    )
-    section = re.search(
-        r"^## Gotchas\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL
-    )
-    index_count = (
-        len(re.findall(r"^- ", section.group(1), re.MULTILINE)) if section else -1
-    )
-    check.expect(
-        index_count == entry_count,
-        "the Gotchas index in SKILL.md lists every entry",
-        f"index={index_count}, entries={entry_count}",
-    )
-    declared = {
-        "builders": len(L.BUILDERS),
-        "recipes": len(recipe_ids),
-        "rules": len(L.RULES),
-        "surprises": entry_count,
-    }
-    stale = [
-        f"{found} {noun}, actual {want}"
-        for noun, want in declared.items()
-        for found in re.findall(rf"(\d+)\s+{noun}\b", text)
-        if int(found) != want
-    ]
-    stale += [
-        f"{found} gotchas so far, actual {entry_count}"
-        for found in re.findall(r"(\d+) so far", text)
-        if int(found) != entry_count
-    ]
-    check.expect(
-        not stale,
-        "SKILL.md states the counts the artifacts actually have",
-        "; ".join(stale),
-    )
 
 def _mkrepo(path: Path) -> None:
     """The minimum that satisfies is_repo_root(): a bucket/ dir and a README.md."""
     (path / "bucket").mkdir(parents=True, exist_ok=True)
     (path / "README.md").write_text("# fake repo\n", encoding="utf-8")
+
 
 def check_paths(check: Checker) -> None:
     """The $Scoop contract: read from the environment, never expanded into the skill."""
@@ -487,40 +360,3 @@ def check_paths(check: Checker) -> None:
             "with no bucket above the cwd it falls back to $Scoop/buckets/main-plus",
             str(via_env),
         )
-
-def main() -> int:
-    parser = argparse.ArgumentParser(
-        prog="sm_selftest.py", description="scoop-main-plus skill self-check"
-    )
-    parser.add_argument("--verbose", action="store_true")
-    parser.add_argument(
-        "--repo",
-        help="bucket repo root; without it the cwd is walked upwards and then "
-        "$Scoop/buckets/main-plus is used",
-    )
-    args = parser.parse_args()
-
-    check = Checker(args.verbose)
-    print("scoop-main-plus skill self-check")
-    print(f"skill package: {L.skill_root()}")
-
-    check_recipes(check)
-    check_render(check)
-    check_docs(check)
-    check_paths(check)
-
-    try:
-        repo = L.find_repo_root(Path(args.repo) if args.repo else None)
-    except L.SmError as exc:
-        check.warn("no bucket repo found, skipping repo-level checks", str(exc))
-        repo = None
-    if repo is not None:
-        check_repo(check, repo)
-        check_lint_baseline(check, repo)
-
-    print("\n" + "-" * 56)
-    print(f"{len(check.failures)} failures, {len(check.warnings)} warnings")
-    for line in check.failures:
-        print(f"  failure: {line}")
-    return 1 if check.failures else 0
-'''

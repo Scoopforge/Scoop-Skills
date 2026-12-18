@@ -4,39 +4,7 @@
 
 Agent Skills for Scoop buckets which turn "upstream shipped something new" or "upstream shipped a new version" into a single command.
 
-Design principles, implementation trade-offs, algorithms and flowcharts live in the [Design](#design) section below; the last column of the contents table jumps straight to each package's part.
-
-- **If you only want to install software**, you need nothing from this repository — jump to [Quick start for Scoop users](#quick-start-for-scoop-users).
-- **If you want to help maintain the buckets**, the skill install and usage sections follow.
-
-## Quick start for Scoop users
-
-This assumes Scoop itself is installed; if not, run `irm get.scoop.sh | iex` in PowerShell. Three commands add the three buckets:
-
-```powershell
-scoop bucket add main-plus   https://github.com/Scoopforge/Main-Plus
-scoop bucket add extras-plus https://github.com/Scoopforge/Extras-Plus
-scoop bucket add extras-cn   https://github.com/Scoopforge/Extras-CN
-```
-
-Once added they behave like the official buckets — just install:
-
-```powershell
-scoop install <app>    # app names are listed in each bucket's README summary table
-```
-
-Add whichever one fits:
-
-| Bucket        | Positioning                                                                                                                        | For whom                                                               |
-| :------------ | :--------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------- |
-| `main-plus`   | A CLI enhancement of the official `main`: almost all `bin`-delivered, strict key order and conventions                             | Command-line tool users                                                |
-| `extras-plus` | A desktop-app supplement to the official `extras`: shortcut-led, English README                                                    | Users whose GUI app is missing from `extras`                           |
-| `extras-cn`   | Chinese-oriented: the summary table carries Chinese display names, plus an open-source-mirror section and a plaintext-mirror table | Chinese-speaking users, and anyone behind a network that needs mirrors |
-
-Most packages carry `checkver` and `autoupdate`, so versions follow upstream through the bucket's Excavator; the bucket repos' README summary tables are the canonical package lists — this README deliberately does not copy counts that would go stale.
-
-- **Want a package a bucket does not have, or found a stale version?** Open an issue in that bucket's repo.
-- **Want to send a PR instead?** Use the skills below to generate or bump the manifest locally — the rule engine lints before any write, so most formatting problems CI would flag are caught before you commit.
+Design principles, implementation trade-offs, algorithms and flowcharts live in the [Design](#design) section below; the package itself is documented under [`scoop-create`](#scoop-create).
 
 ## Installing a skill
 
@@ -44,8 +12,8 @@ The repository ships **one** package, `scoop-create`. The three buckets are runt
 profiles, not three skills: every command takes `--bucket <main-plus|extras-plus|extras-cn>`.
 The package is self-contained — standard library only, no shared files outside it.
 
-| Level   | Path                                          | Scope              |
-| :------ | :-------------------------------------------- | :----------------- |
+| Level   | Path                                        | Scope              |
+| :------ | :------------------------------------------ | :----------------- |
 | User    | `~/.workbuddy/skills/scoop-create/`         | all local projects |
 | Project | `<project>/.workbuddy/skills/scoop-create/` | that project only  |
 

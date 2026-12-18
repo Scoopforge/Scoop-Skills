@@ -1,4 +1,33 @@
-r'''# CLI overrides for main-plus. Executed into scoop_manifest's namespace.
+# CLI overrides for main-plus. Executed into scoop_manifest's namespace.
+
+import argparse
+import copy
+import json
+import sys
+from collections import OrderedDict
+from pathlib import Path
+
+import sm_lib as L
+from scoop_manifest import (
+    _del_path,
+    _generate_one,
+    _json_arg,
+    _key_value_pairs,
+    _parse_value,
+    _rehash,
+    _rewrite_version,
+    _safe_name,
+    _set_path,
+    _tokenize,
+    cmd_lint,
+    cmd_update,
+    readme_text_of,
+    repo_root_from,
+    report_findings,
+    write_text_keep_eol,
+)
+
+
 def cmd_generate(args: argparse.Namespace) -> int:
     catalog = L.load_recipes()
 
@@ -692,6 +721,3 @@ def build_parser() -> argparse.ArgumentParser:
     lint.set_defaults(func=cmd_lint)
 
     return parser
-
-
-'''

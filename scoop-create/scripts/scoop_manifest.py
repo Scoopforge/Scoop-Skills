@@ -24,8 +24,11 @@ from pathlib import Path
 # Let the script run from any cwd: the shared library sits next to it
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import sm_fragment
 import sm_lib as L
+
+# cli_profiles/*.py import baseline names from this module; make it importable
+# by name even when the script runs as __main__.
+sys.modules.setdefault("scoop_manifest", sys.modules[__name__])
 
 
 def _resolve_bucket(argv: list[str]) -> str:
@@ -1256,7 +1259,7 @@ def main(argv: list[str] | None = None) -> int:
 _fragment = Path(__file__).resolve().parent / "cli_profiles" / f"{_BUCKET}.py"
 if _fragment.exists():
     exec(
-        compile(sm_fragment.fragment_source(_fragment), str(_fragment), "exec"),
+        compile(_fragment.read_text(encoding="utf-8"), str(_fragment), "exec"),
         globals(),
     )
 

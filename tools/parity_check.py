@@ -39,7 +39,6 @@ def check_structure() -> list[str]:
         "scoop-create/SKILL.md",
         "scoop-create/scripts/sm_core.py",
         "scoop-create/scripts/sm_lib.py",
-        "scoop-create/scripts/sm_fragment.py",
         "scoop-create/scripts/scoop_manifest.py",
         "scoop-create/scripts/sm_selftest.py",
         "scoop-create/scripts/profiles/catalog_loader.py",
@@ -75,7 +74,7 @@ def check_runtime() -> list[str]:
             failures.append(f"[runtime] {profile}: activation failed: {exc}")
             continue
         bucket = L.DEFAULT_BUCKET_NAME if profile == "main-plus" else L.BUCKET_NAME
-        if L.ACTIVE_PROFILE != profile or bucket != profile:
+        if profile != L.ACTIVE_PROFILE or bucket != profile:
             failures.append(
                 f"[runtime] {profile}: wrong active profile ({L.ACTIVE_PROFILE}/{bucket})"
             )

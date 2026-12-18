@@ -1,4 +1,39 @@
-r'''# Profile fragment: extras-cn. Executed into sm_lib's namespace.
+# Profile fragment: extras-cn. Executed into sm_lib's namespace.
+
+import difflib
+import json
+import os
+import re
+import unicodedata
+import urllib.error
+from collections import OrderedDict
+from collections.abc import Sequence
+from copy import deepcopy
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from sm_core import (
+        BUCKETS_SUBDIR,
+        CHECKVER_ORDER,
+        SCOOP_ENV_VARS,
+        _PARSE_SUMMARY_MEMO_MAX,
+        SmError,
+        _LintState,
+        _py_pattern,
+        _render_table,
+        _repo_from_manifest,
+        _script_texts,
+        _split_row,
+        github_repo_of,
+        http_get,
+        is_bucket_root,
+        jsonpath_get,
+    )
+
+    # Bound by sm_core at activation; the memo holds this fragment's SummaryTable.
+    _parse_summary_memo: OrderedDict[str, list[SummaryTable]]
+
 USER_AGENT = "scoop-extras-cn-skill/1.0 (+https://github.com/Scoopforge/Extras-CN)"
 
 
@@ -646,6 +681,3 @@ def insert_summary_row(
     return newline.join(
         out
     ) + newline, f"{action} README row in section '{section}': {name}"
-
-
-'''

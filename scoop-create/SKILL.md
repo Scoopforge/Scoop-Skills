@@ -104,12 +104,15 @@ Baseline and known findings are bucket-specific; see `references/lint-rules.md`.
 | Language rules | English | English | CJK descriptions exempt from English wording and period rules |
 
 The profile is injected at runtime: `scripts/sm_core.py` holds the shared library;
-`scripts/profiles/<bucket>.py` holds that bucket's overrides as a single `r'''...'''`
-string, unwrapped by `scripts/sm_fragment.py` before `exec` (ruff/ty see a string
-literal, not code; `sm_selftest` compiles every fragment to catch syntax errors);
+`scripts/profiles/<bucket>.py` holds that bucket's overrides, followed by
+`profiles/<bucket>/rebind.py` and `profiles/catalog_loader.py`, all exec'd into the
+same namespace. Fragments are ordinary Python modules: names supplied by the host
+namespace are declared in an `if TYPE_CHECKING:` import block at the top, so ruff and
+ty lint and type-check the fragment body while `exec` supplies the real values. CLI
+overrides live in `scripts/cli_profiles/<bucket>.py`, self-check overrides in
+`scripts/selftest_profiles/<bucket>.py`. `BUILDERS` and `LINT_RULES` are rebound after
+injection so they point at the active profile's functions;
 `assets/recipes-common.jsonc` plus `assets/recipes-<bucket>.jsonc` form the catalog.
-`BUILDERS` and `LINT_RULES` are rebound after injection so they point at the active
-profile's functions.
 
 ## References
 

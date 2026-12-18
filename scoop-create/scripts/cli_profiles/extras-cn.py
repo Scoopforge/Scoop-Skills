@@ -1,4 +1,30 @@
-r'''# CLI overrides for extras-cn. Executed into scoop_manifest's namespace.
+# CLI overrides for extras-cn. Executed into scoop_manifest's namespace.
+
+import argparse
+import copy
+import sys
+from collections import OrderedDict
+from pathlib import Path
+
+import sm_lib as L
+from scoop_manifest import (
+    _collect_specs,
+    _del_path,
+    _generate_one,
+    _parse_value,
+    _rehash,
+    _rewrite_version,
+    _safe_name,
+    _set_path,
+    _sync_readme,
+    _tokenize,
+    cmd_lint,
+    cmd_update,
+    readme_text_of,
+    report_findings,
+    write_text_keep_eol,
+)
+
 REPO_HELP = (
     "bucket repo root (default: $env:Scoop/buckets/extras-cn, else the "
     "nearest ancestor holding bucket/ and README.md)"
@@ -594,6 +620,3 @@ def build_parser() -> argparse.ArgumentParser:
     lint.set_defaults(func=cmd_lint)
 
     return parser
-
-
-'''
