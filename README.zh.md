@@ -2,11 +2,12 @@
 
 [English](README.md)
 
-三个 Scoop bucket 的 Agent Skill：`scoop-main-plus`、`scoop-extras-plus`、`scoop-extras-cn`。它们把「上游发了新包」或「上游发了新版本」变成一条命令，也是这三个 bucket 能持续自动跟版本的原因。
+针对 Scoop bucket 的 Agent Skill。它们把「上游发了新包」或「上游发了新版本」变成一条命令，也是这三个 bucket 能持续自动跟版本的原因。
 
 设计原则、实现取舍、算法细节与流程图收在下文的[设计](#设计)一章，目录表末列可逐个直达对应小节。
 
-先选对读者入口：**只想装软件**的 Scoop 用户不需要本仓库任何文件，直接看 [Scoop 用户快速开始](#scoop-用户快速开始)；**想参与维护 bucket** 的读者，skill 的安装与调用在其后。
+- **只想装软件**的 Scoop 用户不需要本仓库任何文件，直接看 [Scoop 用户快速开始](#scoop-用户快速开始)
+- **想参与维护 bucket** 的读者，skill 的安装与调用在其后。
 
 ## Scoop 用户快速开始
 
@@ -26,11 +27,11 @@ scoop install <app>    # 包名见各 bucket README 的汇总表
 
 按需选择要添加哪个：
 
-| Bucket          | 定位                                                           | 适合谁                                     |
-| :-------------- | :------------------------------------------------------------- | :----------------------------------------- |
-| `main-plus`     | 官方 `main` 的 CLI 增强：几乎全部走 `bin` 分发，键序与规范从严 | 命令行工具用户                             |
-| `extras-plus`   | 官方 `extras` 的桌面应用补充：快捷方式为主，英文 README        | 在 extras 里找不到的 GUI 应用的用户        |
-| `extras-cn`     | 中文向：汇总表带中文显示名，另设「开源镜像」分区与纯文本镜像表 | 中文用户，以及需要镜像、网络受限的用户     |
+| Bucket        | 定位                                                           | 适合谁                                 |
+| :------------ | :------------------------------------------------------------- | :------------------------------------- |
+| `main-plus`   | 官方 `main` 的 CLI 增强：几乎全部走 `bin` 分发，键序与规范从严 | 命令行工具用户                         |
+| `extras-plus` | 官方 `extras` 的桌面应用补充：快捷方式为主，英文 README        | 在 extras 里找不到的 GUI 应用的用户    |
+| `extras-cn`   | 中文向：汇总表带中文显示名，另设「开源镜像」分区与纯文本镜像表 | 中文用户，以及需要镜像、网络受限的用户 |
 
 绝大多数包带 `checkver` 与 `autoupdate`，版本由 bucket 的 Excavator 自动跟随上游提交；包清单与逐包说明以各 bucket 仓库 README 的汇总表为准，本 README 不复制数字，以免过期。
 
@@ -251,13 +252,13 @@ flowchart TD
 
 闸门的存在是因为三包是刻意的复制式分叉：代价是一处修复漏改其余两包、而每份各自跑自己的自检照样是绿的。`tools/parity_check.py` 不 import 技能代码，也不联网、不碰 `$Scoop`，纯文件系统 + 哈希 + 正则，因此结果确定、可离线复跑。五层比对：
 
-| 层             | 比什么                                                   | 失败含义                                                         |
-| :------------- | :------------------------------------------------------- | :--------------------------------------------------------------- |
-| symbol-present | 各 fork 必须存在的标记（缓存、`--profile`、rehash 顺序） | 任一 fork 丢了标记即硬失败，这层钉住传播                         |
-| value-parity   | 逐 fork 抽出的规范值：规则 id 集合、`$Scoop` 查找、关键签名 | 未记账的分歧即失败；已记账的大声警告，已统一的记账报出来要求退役 |
+| 层             | 比什么                                                       | 失败含义                                                         |
+| :------------- | :----------------------------------------------------------- | :--------------------------------------------------------------- |
+| symbol-present | 各 fork 必须存在的标记（缓存、`--profile`、rehash 顺序）     | 任一 fork 丢了标记即硬失败，这层钉住传播                         |
+| value-parity   | 逐 fork 抽出的规范值：规则 id 集合、`$Scoop` 查找、关键签名  | 未记账的分歧即失败；已记账的大声警告，已统一的记账报出来要求退役 |
 | doc-parity     | 同族 `SKILL.md` 的标题层级序列，与它索引的 `references/*.md` | 加一节忘了另两份即失败；措辞差异不算漂移                         |
-| core-parity    | `sm_lib.py` 里应逐字节相同的函数与赋值集合               | 一处改动没同步到另外两包即失败                                   |
-| inventory      | 每个带 `SKILL.md` 的目录是否被两份 README 索引           | 漏登记或改名后索引没跟上；前四层全绿时只有它会红                 |
+| core-parity    | `sm_lib.py` 里应逐字节相同的函数与赋值集合                   | 一处改动没同步到另外两包即失败                                   |
+| inventory      | 每个带 `SKILL.md` 的目录是否被两份 README 索引               | 漏登记或改名后索引没跟上；前四层全绿时只有它会红                 |
 
 退出码与各 skill 自身的口径一致：`0` 表示一致（只有已记账分歧的警告也算绿），`1` 表示有漂移。在仓库根执行 `python tools/parity_check.py`；输出末尾一行给出「失败 / 已记账分歧 / 提示」的计数。
 
@@ -290,8 +291,8 @@ python tools/parity_check.py     # 0 = 一致，1 = 有漂移
 
 ## 目录
 
-| Skill                                     | 一句话                         | 设计                                 |
-| :---------------------------------------- | :----------------------------- | :----------------------------------- |
-| [`scoop-main-plus`](#scoop-main-plus)     | Main-Plus bucket 的 manifest   | [设计](#scoop-main-plus-设计要点)    |
-| [`scoop-extras-plus`](#scoop-extras-plus) | Extras-Plus bucket 的 manifest | [设计](#scoop-extras-plus-设计要点)  |
-| [`scoop-extras-cn`](#scoop-extras-cn)     | Extras-CN bucket 的 manifest   | [设计](#scoop-extras-cn-设计要点)    |
+| Skill                                     | 一句话                         | 设计                                |
+| :---------------------------------------- | :----------------------------- | :---------------------------------- |
+| [`scoop-main-plus`](#scoop-main-plus)     | Main-Plus bucket 的 manifest   | [设计](#scoop-main-plus-设计要点)   |
+| [`scoop-extras-plus`](#scoop-extras-plus) | Extras-Plus bucket 的 manifest | [设计](#scoop-extras-plus-设计要点) |
+| [`scoop-extras-cn`](#scoop-extras-cn)     | Extras-CN bucket 的 manifest   | [设计](#scoop-extras-cn-设计要点)   |

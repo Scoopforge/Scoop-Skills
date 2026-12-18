@@ -2,11 +2,12 @@
 
 [中文](README.zh.md)
 
-Three Scoop bucket Agent Skills: `scoop-main-plus`, `scoop-extras-plus`, `scoop-extras-cn`. They turn "upstream shipped something new" or "upstream shipped a new version" into a single command — and they are what keeps those three buckets tracking upstream automatically.
+Agent Skills for Scoop buckets. They turn "upstream shipped something new" or "upstream shipped a new version" into a single command — and they are what keeps those three buckets tracking upstream automatically.
 
 Design principles, implementation trade-offs, algorithms and flowcharts live in the [Design](#design) section below; the last column of the contents table jumps straight to each package's part.
 
-Pick the right entry point first: **if you only want to install software**, you need nothing from this repository — jump to [Quick start for Scoop users](#quick-start-for-scoop-users). **If you want to help maintain the buckets**, the skill install and usage sections follow.
+- **If you only want to install software**, you need nothing from this repository — jump to [Quick start for Scoop users](#quick-start-for-scoop-users).
+- **If you want to help maintain the buckets**, the skill install and usage sections follow.
 
 ## Quick start for Scoop users
 
@@ -26,11 +27,11 @@ scoop install <app>    # app names are listed in each bucket's README summary ta
 
 Add whichever one fits:
 
-| Bucket          | Positioning                                                                                          | For whom                                                        |
-| :-------------- | :--------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------- |
-| `main-plus`     | A CLI enhancement of the official `main`: almost all `bin`-delivered, strict key order and conventions | Command-line tool users                                           |
-| `extras-plus`   | A desktop-app supplement to the official `extras`: shortcut-led, English README                      | Users whose GUI app is missing from `extras`                    |
-| `extras-cn`     | Chinese-oriented: the summary table carries Chinese display names, plus an open-source-mirror section and a plaintext-mirror table | Chinese-speaking users, and anyone behind a network that needs mirrors |
+| Bucket        | Positioning                                                                                                                        | For whom                                                               |
+| :------------ | :--------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------- |
+| `main-plus`   | A CLI enhancement of the official `main`: almost all `bin`-delivered, strict key order and conventions                             | Command-line tool users                                                |
+| `extras-plus` | A desktop-app supplement to the official `extras`: shortcut-led, English README                                                    | Users whose GUI app is missing from `extras`                           |
+| `extras-cn`   | Chinese-oriented: the summary table carries Chinese display names, plus an open-source-mirror section and a plaintext-mirror table | Chinese-speaking users, and anyone behind a network that needs mirrors |
 
 Most packages carry `checkver` and `autoupdate`, so versions follow upstream through the bucket's Excavator; the bucket repos' README summary tables are the canonical package lists — this README deliberately does not copy counts that would go stale.
 
@@ -290,8 +291,8 @@ python tools/parity_check.py     # 0 = parity holds, 1 = drift
 
 ## Contents
 
-| Skill                                     | One line                             | Design                                                    |
-| :---------------------------------------- | :----------------------------------- | :-------------------------------------------------------- |
-| [`scoop-main-plus`](#scoop-main-plus)     | Manifests for the Main-Plus bucket   | [Design](#scoop-main-plus-design)                         |
-| [`scoop-extras-plus`](#scoop-extras-plus) | Manifests for the Extras-Plus bucket | [Design](#scoop-extras-plus-design)                       |
-| [`scoop-extras-cn`](#scoop-extras-cn)     | Manifests for the Extras-CN bucket   | [Design](#scoop-extras-cn-design)                         |
+| Skill                                     | One line                             | Design                              |
+| :---------------------------------------- | :----------------------------------- | :---------------------------------- |
+| [`scoop-main-plus`](#scoop-main-plus)     | Manifests for the Main-Plus bucket   | [Design](#scoop-main-plus-design)   |
+| [`scoop-extras-plus`](#scoop-extras-plus) | Manifests for the Extras-Plus bucket | [Design](#scoop-extras-plus-design) |
+| [`scoop-extras-cn`](#scoop-extras-cn)     | Manifests for the Extras-CN bucket   | [Design](#scoop-extras-cn-design)   |
