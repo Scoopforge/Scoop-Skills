@@ -3,11 +3,9 @@
 import os
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    import sm_lib as L
-    from sm_selftest import HARDCODED_SCOOP_ROOT, Checker
+import sm_lib as L
+from sm_selftest import HARDCODED_SCOOP_ROOT, Checker
 
 
 def check_recipes(check: Checker) -> None:

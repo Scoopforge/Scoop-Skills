@@ -6,14 +6,21 @@ import json
 from collections import OrderedDict
 from typing import TYPE_CHECKING
 
+from sm_core import SmError, _validate_catalog, assets_dir
+
 if TYPE_CHECKING:
     from typing import cast
-
-    from sm_core import SmError, _validate_catalog, assets_dir
 
     # Set by sm_lib.activate() before this file is exec'd into the namespace.
     ACTIVE_PROFILE = cast(str, None)
     _recipes_cache: tuple[dict, dict[str, dict]] | None
+
+# Overlay file per bucket. Kept as literals so the files are statically traceable.
+PROFILE_CATALOGS = {
+    "main-plus": "recipes-main-plus.jsonc",
+    "extras-plus": "recipes-extras-plus.jsonc",
+    "extras-cn": "recipes-extras-cn.jsonc",
+}
 
 
 def _load_recipes_catalog() -> tuple[dict, dict[str, dict]]:
@@ -21,7 +28,7 @@ def _load_recipes_catalog() -> tuple[dict, dict[str, dict]]:
     if _recipes_cache is not None:
         return _recipes_cache
     common_path = assets_dir() / "recipes-common.jsonc"
-    overlay_path = assets_dir() / f"recipes-{ACTIVE_PROFILE}.jsonc"
+    overlay_path = assets_dir() / PROFILE_CATALOGS[ACTIVE_PROFILE]
     try:
         common = json.loads(
             common_path.read_text(encoding="utf-8"), object_pairs_hook=OrderedDict

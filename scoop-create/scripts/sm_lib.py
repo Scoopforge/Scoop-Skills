@@ -8,6 +8,7 @@ forks. All CLI commands go through this module as ``import sm_lib as L``.
 
 from __future__ import annotations
 
+import importlib.machinery
 import sys
 import types
 from pathlib import Path
@@ -23,8 +24,10 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def _exec_file(path: Path, namespace: dict) -> None:
-    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), namespace)
+def _exec_file(module: types.ModuleType, path: Path) -> None:
+    """Run one source file into *module*'s namespace, like its own module."""
+    loader = importlib.machinery.SourceFileLoader(module.__name__, str(path))
+    loader.exec_module(module)
 
 
 def _fresh_core() -> types.ModuleType:
@@ -32,7 +35,7 @@ def _fresh_core() -> types.ModuleType:
     core = types.ModuleType("sm_core")
     core.__file__ = str(_HERE / "sm_core.py")
     core.__package__ = ""
-    _exec_file(_HERE / "sm_core.py", core.__dict__)
+    _exec_file(core, _HERE / "sm_core.py")
     return core
 
 
@@ -52,11 +55,11 @@ def activate(profile: str) -> None:
     try:
         fragment = _HERE / "profiles" / f"{profile}.py"
         if fragment.exists():
-            _exec_file(fragment, namespace)
+            _exec_file(core, fragment)
         # Rebind tables that captured function objects at core execution time.
-        _exec_file(_HERE / "profiles" / profile / "rebind.py", namespace)
+        _exec_file(core, _HERE / "profiles" / profile / "rebind.py")
         namespace["ACTIVE_PROFILE"] = profile
-        _exec_file(_HERE / "profiles" / "catalog_loader.py", namespace)
+        _exec_file(core, _HERE / "profiles" / "catalog_loader.py")
     finally:
         if saved is None:
             sys.modules.pop("sm_core", None)

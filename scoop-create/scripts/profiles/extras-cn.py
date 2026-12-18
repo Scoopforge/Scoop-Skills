@@ -10,24 +10,25 @@ from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from sm_core import (
+    BUCKETS_SUBDIR,
+    CHECKVER_ORDER,
+    SCOOP_ENV_VARS,
+    _PARSE_SUMMARY_MEMO_MAX,
+    SmError,
+    _check_checkver_regex,
+    _escape_cell,
+    _render_table,
+    _script_texts,
+    _split_row,
+    is_bucket_root,
+    normalize_checkver,
+)
+
 if TYPE_CHECKING:
     from typing import cast
 
-    from sm_core import (
-        BUCKETS_SUBDIR,
-        CHECKVER_ORDER,
-        SCOOP_ENV_VARS,
-        _PARSE_SUMMARY_MEMO_MAX,
-        SmError,
-        _LintState,
-        _check_checkver_regex,
-        _escape_cell,
-        _render_table,
-        _script_texts,
-        _split_row,
-        is_bucket_root,
-        normalize_checkver,
-    )
+    from sm_core import _LintState
 
     # Bound by sm_core at activation; the memo holds this fragment's SummaryTable.
     _parse_summary_memo = cast("OrderedDict[str, list[SummaryTable]]", None)

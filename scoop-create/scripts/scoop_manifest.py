@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import importlib.machinery
 import io
 import json
 import os
@@ -37,9 +38,9 @@ sys.modules.setdefault("scoop_manifest", sys.modules[__name__])
 def _resolve_bucket(argv: list[str]) -> str:
     """Pick the bucket from --bucket, then --repo, cwd, and finally $Scoop."""
     args = list(argv[1:])
-    for i, token in enumerate(args):
-        if token == "--bucket" or token.startswith("--bucket="):
-            if token == "--bucket":
+    for i, arg in enumerate(args):
+        if arg == "--bucket" or arg.startswith("--bucket="):
+            if arg == "--bucket":
                 if i + 1 >= len(args):
                     raise SystemExit(
                         "error: --bucket needs main-plus|extras-plus|extras-cn"
@@ -47,18 +48,18 @@ def _resolve_bucket(argv: list[str]) -> str:
                 bucket = args[i + 1]
                 del args[i : i + 2]
             else:
-                bucket = token.split("=", 1)[1]
+                bucket = arg.split("=", 1)[1]
                 del args[i]
             sys.argv = [argv[0], *args]
             if bucket not in L.PROFILES:
                 raise SystemExit(f"error: unknown bucket {bucket!r}")
             return bucket
-    for i, token in enumerate(args):
+    for i, arg in enumerate(args):
         candidate = None
-        if token == "--repo" and i + 1 < len(args):
+        if arg == "--repo" and i + 1 < len(args):
             candidate = Path(args[i + 1])
-        elif token.startswith("--repo="):
-            candidate = Path(token.split("=", 1)[1])
+        elif arg.startswith("--repo="):
+            candidate = Path(arg.split("=", 1)[1])
         if candidate is not None:
             parts = candidate.parts
             if "buckets" in parts:
@@ -80,7 +81,10 @@ def _resolve_bucket(argv: list[str]) -> str:
                 if bucket in head or bucket.replace("-", " ") in head:
                     return bucket
             break
-    scoop = os.environ.get("SCOOP") or os.environ.get("Scoop")
+    scoop = next(
+        (value for name in L.SCOOP_ENV_VARS if (value := os.environ.get(name))),
+        "",
+    )
     present = []
     if scoop:
         present = [p for p in L.PROFILES if (Path(scoop) / "buckets" / p).is_dir()]
@@ -1426,10 +1430,10 @@ def main(argv: list[str] | None = None) -> int:
 # Profile overrides are injected last so they win over the baseline definitions.
 _fragment = Path(__file__).resolve().parent / "cli_profiles" / f"{_BUCKET}.py"
 if _fragment.exists():
-    exec(
-        compile(_fragment.read_text(encoding="utf-8"), str(_fragment), "exec"),
-        globals(),
-    )
+    _cli_module = sys.modules[__name__]
+    importlib.machinery.SourceFileLoader(
+        _cli_module.__name__, str(_fragment)
+    ).exec_module(_cli_module)
 
 
 if __name__ == "__main__":

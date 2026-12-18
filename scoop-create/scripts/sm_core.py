@@ -1363,9 +1363,8 @@ def _regex_match(pattern, text: str, reverse: bool = False):
     return _run_regex(_py_pattern(pattern), text, reverse)
 
 
-def _regex_version(pattern, text: str, reverse: bool = False) -> str | None:
-    match = _regex_match(pattern, text, reverse)
-    if not match:
+def _version_from_match(match: _RegexMatch | None) -> str | None:
+    if match is None:
         return None
     groupdict = match.groupdict()
     if "version" in groupdict:
@@ -1493,8 +1492,10 @@ def detect_latest(manifest: dict, name: str = "") -> tuple[str | None, str]:
     reverse = _reverse_flag(checkver.get("reverse"))
     version = None
     try:
+        match = None
         if checkver.get("regex"):
-            version = _regex_version(checkver["regex"], body, reverse)
+            match = _regex_match(checkver["regex"], body, reverse)
+            version = _version_from_match(match)
             if version is None:
                 return None, f"regex {checkver['regex']} matched nothing"
         else:
@@ -1502,14 +1503,9 @@ def detect_latest(manifest: dict, name: str = "") -> tuple[str | None, str]:
 
         if checkver.get("replace"):
             template = checkver["replace"]
-            match = (
-                _regex_match(checkver["regex"], body, reverse)
-                if checkver.get("regex")
-                else None
-            )
-            if match and match.groupdict():
-                for key, value in match.groupdict().items():
-                    template = template.replace("${" + key + "}", value or "")
+            replacements = match.groupdict() if match else {}
+            for key, value in replacements.items():
+                template = template.replace("${" + key + "}", value or "")
             version = template
     except re.error as exc:
         return None, f"invalid checkver regex {checkver.get('regex')!r}: {exc}"

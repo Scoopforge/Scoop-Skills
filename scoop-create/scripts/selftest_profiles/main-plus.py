@@ -6,11 +6,9 @@ import re
 import tempfile
 from collections import OrderedDict
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    import sm_lib as L
-    from sm_selftest import DUMMY, Checker
+import sm_lib as L
+from sm_selftest import DUMMY, Checker
 
 
 def check_recipes(check: Checker) -> None:

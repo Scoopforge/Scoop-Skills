@@ -620,6 +620,77 @@ class CheckverRegexTests(_BaseCase):
             with self.subTest(profile=profile):
                 self.assertEqual(latest, "2.3", note)
 
+    def test_replace_reuses_one_regex_evaluation_in_every_profile(self) -> None:
+        for profile in PROFILES:
+            L.activate(profile)
+            namespace = L.detect_latest.__globals__
+            original = namespace["_regex_match"]
+            calls: list[tuple] = []
+
+            def counting(
+                pattern, text, reverse=False, _original=original, _calls=calls
+            ):
+                _calls.append((pattern, text, reverse))
+                return _original(pattern, text, reverse)
+
+            with mock.patch.dict(
+                namespace,
+                {
+                    "http_get": lambda url: b"tool v1.2.3",
+                    "_regex_match": counting,
+                },
+            ):
+                latest, note = L.detect_latest(
+                    {
+                        "checkver": {
+                            "url": "https://e.test/dl",
+                            "regex": r"v(?<version>[\d.]+)",
+                            "replace": "rel-${version}",
+                        }
+                    }
+                )
+            with self.subTest(profile=profile):
+                self.assertEqual(latest, "rel-1.2.3", note)
+                self.assertEqual(len(calls), 1, calls)
+
+    def test_worker_errors_are_reported_as_notes(self) -> None:
+        L.activate("extras-plus")
+        namespace = L.detect_latest.__globals__
+        cases = (
+            (
+                SimpleNamespace(returncode=1, stdout="", stderr="Traceback\nboom\n"),
+                "checkver regex failed: regex worker failed: boom",
+            ),
+            (
+                SimpleNamespace(returncode=0, stdout="not json", stderr=""),
+                "checkver regex failed: regex worker returned invalid JSON",
+            ),
+        )
+        for outcome, expected in cases:
+            fake = SimpleNamespace(
+                run=lambda *args, _outcome=outcome, **kwargs: _outcome
+            )
+            with (
+                self.subTest(expected=expected),
+                mock.patch.dict(
+                    namespace,
+                    {
+                        "http_get": lambda url: b"tool v1.2.3",
+                        "subprocess": fake,
+                    },
+                ),
+            ):
+                latest, note = L.detect_latest(
+                    {
+                        "checkver": {
+                            "url": "https://e.test/dl",
+                            "regex": r"v([\d.]+)",
+                        }
+                    }
+                )
+                self.assertIsNone(latest)
+                self.assertIn(expected, note)
+
 
 class TokenHeaderTests(_BaseCase):
     def test_github_token_header_is_used_for_api_github_com(self) -> None:

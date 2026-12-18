@@ -8,6 +8,7 @@ python scripts/sm_selftest.py --verbose           # print every detail
 from __future__ import annotations
 
 import argparse
+import importlib.machinery
 import json
 import os
 import re
@@ -20,14 +21,14 @@ from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-# Injected into globals() by _activate() from selftest_profiles/extras-cn.py;
-# cast gives static analysis a binding without a runtime definition.
-check_readme_parser = cast("Callable[[Checker], None]", None)
-
 # Let the script run from any cwd: the shared library sits next to it
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import sm_lib as L
+
+# Injected into globals() by _activate() from selftest_profiles/extras-cn.py;
+# cast gives static analysis a binding without a runtime definition.
+check_readme_parser = cast("Callable[[Checker], None]", None)
 
 # selftest_profiles/*.py import baseline names from this module; make it
 # importable by name even when the script runs as __main__.
@@ -43,10 +44,10 @@ def _activate(profile: str) -> None:
     L.activate(profile)
     fragment = Path(__file__).resolve().parent / "selftest_profiles" / f"{profile}.py"
     if fragment.exists():
-        exec(
-            compile(fragment.read_text(encoding="utf-8"), str(fragment), "exec"),
-            globals(),
-        )
+        module = sys.modules[__name__]
+        importlib.machinery.SourceFileLoader(
+            module.__name__, str(fragment)
+        ).exec_module(module)
 
 
 def _section(text: str, profile: str) -> str:
