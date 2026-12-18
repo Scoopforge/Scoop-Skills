@@ -1,11 +1,9 @@
 # Profile fragment: extras-cn. Executed into sm_lib's namespace.
 
 import difflib
-import json
 import os
 import re
 import unicodedata
-import urllib.error
 from collections import OrderedDict
 from collections.abc import Sequence
 from copy import deepcopy
@@ -22,15 +20,13 @@ if TYPE_CHECKING:
         _PARSE_SUMMARY_MEMO_MAX,
         SmError,
         _LintState,
-        _py_pattern,
+        _check_checkver_regex,
+        _escape_cell,
         _render_table,
-        _repo_from_manifest,
         _script_texts,
         _split_row,
-        github_repo_of,
-        http_get,
         is_bucket_root,
-        jsonpath_get,
+        normalize_checkver,
     )
 
     # Bound by sm_core at activation; the memo holds this fragment's SummaryTable.
@@ -88,157 +84,6 @@ def find_repo_root(explicit: Path | None = None, start: Path | None = None) -> P
         f"README.md, and {installed or '$Scoop'} is not such a directory. "
         "Set the Scoop environment variable, pass --repo, or run from inside the repo."
     )
-
-
-CHECKVER_ALIASES = {"re": "regex", "jp": "jsonpath"}
-
-
-def _regex_match(pattern: str, text: str, reverse: bool = False):
-    """Return Scoop's match for `pattern`: the first one, or the last.
-
-    `checkver.reverse` makes Scoop take `Select-Object -Last 1` instead of the
-    first match, which is what mirror directory listings need: they are sorted
-    ascending, so the newest version is the last one.
-    """
-    pattern = _py_pattern(pattern)
-    matches = list(re.finditer(pattern, text))
-    if not matches:
-        return None
-    return matches[-1] if reverse else matches[0]
-
-
-def _regex_version(pattern: str, text: str, reverse: bool = False) -> str | None:
-    match = _regex_match(pattern, text, reverse)
-    if not match:
-        return None
-    if "version" in match.re.groupindex:
-        return match.group("version")
-    if match.groups():
-        return match.group(1)
-    return match.group(0)
-
-
-def _flag(value) -> bool:
-    """Read a Scoop boolean, which may also be spelled as the string "true"."""
-    if isinstance(value, str):
-        return value.lower() == "true"
-    return bool(value)
-
-
-def normalize_checkver(checkver: dict) -> dict:
-    """Map alias keys onto their canonical spelling, keeping the original order.
-
-    A manifest may carry both spellings; the canonical key wins, which matches
-    Scoop's own precedence.
-    """
-    out: OrderedDict = OrderedDict()
-    for key, value in checkver.items():
-        canonical = CHECKVER_ALIASES.get(key, key)
-        if canonical in out:
-            continue
-        out[canonical] = value
-    return out
-
-
-def detect_latest(manifest: dict, name: str = "") -> tuple[str | None, str]:
-    """Return (latest version, note). version is None when detection fails."""
-    checkver = manifest.get("checkver")
-    if checkver is None:
-        return None, "manifest declares no checkver"
-    if isinstance(checkver, str) and checkver.lower() != "github":
-        # Regex shorthand: Scoop scrapes the homepage with it.
-        homepage = manifest.get("homepage")
-        if not homepage:
-            return None, "bare-string checkver needs a homepage to scrape"
-        checkver = OrderedDict([("url", homepage), ("regex", checkver)])
-    if isinstance(checkver, str):
-        repo = _repo_from_manifest(manifest)
-        if not repo:
-            return (
-                None,
-                "checkver is github but no repo can be derived from url/homepage",
-            )
-        checkver = OrderedDict([("github", f"https://github.com/{repo}")])
-    if not isinstance(checkver, dict):
-        return None, "checkver structure is invalid"
-    if "re" in checkver or "jp" in checkver:
-        checkver = normalize_checkver(checkver)
-    reverse = _flag(checkver.get("reverse"))
-
-    if checkver.get("script"):
-        return (
-            None,
-            "checkver uses the script form and needs a Scoop environment (bin/checkver.ps1) to probe",
-        )
-
-    target = checkver.get("github") or checkver.get("url")
-    if not target:
-        return None, "checkver has neither github nor url"
-    if checkver.get("github"):
-        repo = github_repo_of(checkver["github"]) or _repo_from_manifest(manifest)
-        if not repo:
-            return None, "cannot derive owner/repo from checkver.github"
-        api = f"https://api.github.com/repos/{repo}/releases?per_page=30"
-        try:
-            payload = json.loads(http_get(api).decode("utf-8", "replace"))
-        except urllib.error.HTTPError as exc:
-            return None, f"GitHub API returned {exc.code} ({api})"
-        except Exception as exc:  # noqa: BLE001
-            return None, f"GitHub API request failed: {exc}"
-        if not isinstance(payload, list):
-            return None, "GitHub API response is not a release list"
-
-        def _version_key(tag: str) -> tuple[int, ...]:
-            parts = re.findall(r"\d+", tag.lstrip("vV"))
-            return tuple(int(part) for part in parts) if parts else (0,)
-
-        tags = []
-        for release in payload:
-            if release.get("draft") or release.get("prerelease"):
-                continue
-            tags.append(release.get("tag_name") or "")
-        if not tags:
-            return None, f"{repo} has no usable stable release"
-        tag = max(tags, key=_version_key)
-        return tag.lstrip("vV"), f"github releases of {repo}"
-
-    try:
-        body = http_get(target).decode("utf-8", "replace")
-    except urllib.error.HTTPError as exc:
-        return None, f"request to {target} returned {exc.code}"
-    except Exception as exc:  # noqa: BLE001
-        return None, f"request to {target} failed: {exc}"
-
-    if checkver.get("jsonpath"):
-        try:
-            payload = json.loads(body)
-        except json.JSONDecodeError as exc:
-            return None, f"checkver.url response is not valid JSON: {exc}"
-        value = jsonpath_get(payload, checkver["jsonpath"])
-        if value is None:
-            return None, f"jsonpath {checkver['jsonpath']} matched nothing"
-        body = str(value)
-
-    version = None
-    if checkver.get("regex"):
-        version = _regex_version(checkver["regex"], body, reverse)
-        if version is None:
-            return None, f"regex {checkver['regex']} matched nothing"
-    else:
-        version = body.strip()
-
-    if checkver.get("replace"):
-        template = checkver["replace"]
-        match = (
-            _regex_match(checkver["regex"], body, reverse)
-            if checkver.get("regex")
-            else None
-        )
-        if match and match.groupdict():
-            for key, value in match.groupdict().items():
-                template = template.replace("${" + key + "}", value or "")
-        version = template
-    return version, f"checkver {target}"
 
 
 DANGEROUS = [
@@ -333,12 +178,17 @@ def _rule_E005(state: _LintState) -> None:
         return
     checkver = state.checkver
     if isinstance(checkver, str):
-        if checkver.lower() != "github" and not manifest.get("homepage"):
-            # Any other string is the regex shorthand, which Scoop runs against
-            # the homepage -- so without one there is nothing to scrape.
-            state.add(
-                "E005", "bare-string checkver needs a homepage to scrape", "checkver"
-            )
+        if checkver.lower() != "github":
+            if not manifest.get("homepage"):
+                # Any other string is the regex shorthand, which Scoop runs
+                # against the homepage -- so without one there is nothing to
+                # scrape.
+                state.add(
+                    "E005",
+                    "bare-string checkver needs a homepage to scrape",
+                    "checkver",
+                )
+            _check_checkver_regex(state, checkver)
         return
     if isinstance(checkver, dict):
         # `re` / `jp` are Scoop synonyms, not typos: fold them onto
@@ -353,6 +203,8 @@ def _rule_E005(state: _LintState) -> None:
             state.add(
                 "E005", "checkver has unknown keys: " + ", ".join(unknown), "checkver"
             )
+        if checkver.get("regex") is not None:
+            _check_checkver_regex(state, checkver["regex"])
         if not (
             checkver.get("github")
             or checkver.get("url")
@@ -637,7 +489,7 @@ def insert_summary_row(
     # app cell is a markdown link. The auto-update column follows the App column
     # and the note column (when present) follows that.
     plain = not any(re.match(r"\[[^\]]+\]\(", row[app_col]) for row in rows)
-    app_cell = name if plain else f"[{name}]({homepage})"
+    app_cell = name if plain else f"[{name}]({_escape_cell(homepage)})"
     row = ["" for _ in header]
     row[app_col] = app_cell
     auto_col = app_col + 1

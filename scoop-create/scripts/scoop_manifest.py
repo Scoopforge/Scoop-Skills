@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import argparse
 import copy
+import io
 import json
 import os
 import re
 import sys
+import threading
 import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 # Let the script run from any cwd: the shared library sits next to it
@@ -140,6 +143,29 @@ def repo_root_from(args) -> Path:
     return L.find_repo_root(Path(args.repo) if getattr(args, "repo", None) else None)
 
 
+REPO_HELP = (
+    "bucket repo root; without it the cwd is walked upwards and then "
+    "$Scoop/buckets/<active bucket> is used"
+)
+
+
+def add_repo_argument(
+    parser: argparse.ArgumentParser, main_parser: argparse.ArgumentParser | None = None
+) -> None:
+    """Declare --repo so it works before *and* after the subcommand.
+
+    argparse binds an option to whichever parser declares it: declaring --repo
+    only on the top-level parser makes `scoop_manifest.py lint --repo X` fail
+    with "unrecognized arguments". Declaring it in both places, with the
+    subcommand default suppressed, keeps both spellings usable and lets the
+    later one win without overwriting an earlier top-level value with None.
+    """
+    if main_parser is not None:
+        parser.add_argument("--repo", default=argparse.SUPPRESS, help=REPO_HELP)
+    else:
+        parser.add_argument("--repo", help=REPO_HELP)
+
+
 def report_findings(findings: list[L.Finding], strict: bool = False) -> int:
     errors = [f for f in findings if f.severity == "error"]
     warnings = [f for f in findings if f.severity == "warning"]
@@ -208,8 +234,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
 def _collect_specs(args: argparse.Namespace, catalog: dict) -> list[dict]:
     specs: list[dict] = []
     if args.from_file:
-        _safe_name(args.from_file)
-        path = Path(args.from_file)
+        path = Path(args.from_file).expanduser()
         if not path.is_file():
             raise L.SmError(f"--from file does not exist: {path}")
         try:
@@ -294,8 +319,11 @@ def _collect_specs(args: argparse.Namespace, catalog: dict) -> list[dict]:
     return specs
 
 
-def _resolve_hash(spec: dict, args: argparse.Namespace, name: str) -> None:
-    """Fill hash into spec from --hash / --hash-from-file / --hash-arm64-from-file / --fetch-hash."""
+def _resolve_hash(spec: dict, args: argparse.Namespace, name: str) -> int:
+    """Fill hash into spec from --hash / --hash-from-file / --hash-arm64-from-file / --fetch-hash.
+
+    Returns how many tagged URLs failed to download.
+    """
     hash_arm64_from_file = getattr(args, "hash_arm64_from_file", None)
     if hash_arm64_from_file:
         spec["hash_arm64"] = L.sha256_file(Path(hash_arm64_from_file))
@@ -312,9 +340,9 @@ def _resolve_hash(spec: dict, args: argparse.Namespace, name: str) -> None:
                 "digest，请用 --hash-arm64-from-file 单独提供"
             )
         print(f"  hash (from {Path(args.hash_from_file).name}): {digest}")
-        return
+        return 0
     if not args.fetch_hash:
-        return
+        return 0
     targets = []
     if spec.get("url64"):
         targets.append(("hash64", spec["url64"]))
@@ -322,16 +350,17 @@ def _resolve_hash(spec: dict, args: argparse.Namespace, name: str) -> None:
         targets.append(("hash_arm64", spec["url_arm64"]))
     if spec.get("url") and not spec.get("url64"):
         targets.append(("hash64", spec["url"]))
+    failed = 0
     for key, url in targets:
         try:
             digest = L.sha256_url(url)
         except Exception as exc:  # noqa: BLE001
-            print(
-                f"  [WARN] {name}: {key} 下载失败（{exc}），manifest 已写出但该 hash 为空 —— 请用 --hash / --hash-from-file 补齐"
-            )
+            print(f"  [WARN] {name}: {key} 下载失败（{exc}）")
+            failed += 1
             continue
         spec[key] = digest
         print(f"  {key}: {digest}")
+    return failed
 
 
 def _generate_one(
@@ -347,7 +376,15 @@ def _generate_one(
 
     _safe_name(name)
     print(f"[generate] {name}")
-    _resolve_hash(spec, args, name)
+    fetch_failed = _resolve_hash(spec, args, name)
+    if fetch_failed and not args.force:
+        print(
+            f"  [FAIL] {name}: --fetch-hash failed for {fetch_failed} URL(s); "
+            "manifest not written (fix the URL, pass --hash/--hash-from-file, "
+            "or --force to write without the hash).",
+            file=sys.stderr,
+        )
+        return 1
     try:
         manifest = L.build_manifest(spec)
     except L.SmError as exc:
@@ -401,7 +438,12 @@ def _generate_one(
             + name
             + " --rehash, or bin/checkhashes.ps1 from the repo."
         )
-    return 0
+    return 1 if fetch_failed else 0
+
+
+# Serializes README read-modify-write; a parallel --all sweep may sync several
+# rows into the same file and would otherwise lose all but one update.
+_README_LOCK = threading.Lock()
 
 
 def _sync_readme(
@@ -415,8 +457,9 @@ def _sync_readme(
     if not section:
         print("  [SKIP] no --section given; README summary table untouched")
         return
+    homepage = L._check_homepage(manifest.get("homepage", ""))
     updated, message = L.insert_summary_row(
-        readme, section, spec["name"], manifest.get("homepage", ""), note=None
+        readme, section, spec["name"], homepage, note=None
     )
     if updated == readme:
         print(f"  README: {message}")
@@ -503,36 +546,56 @@ def _parse_value(raw: str):
         return raw
 
 
-def _rewrite_version(manifest: dict, old: str, new: str) -> int:
-    """Replace the old hard-coded version in every download URL; returns the replacement count."""
-    count = 0
+_URL_KEYS = frozenset({"url", "url64", "url_arm64"})
 
-    def walk(node, key_path=""):
+
+def _rewrite_version(manifest: dict, old: str, new: str) -> int:
+    """Replace the old version token in download URLs; returns the count of changed values.
+
+    Matching is bounded by version-token edges: `1.2` rewrites `app-1.2.zip`
+    but leaves `app-11.2.3-x64.zip`, `app-1.2.3.zip` and `app-1.20.zip` alone.
+    Both a bare URL string and a list of URLs (multi-file manifests) are handled.
+    """
+    if not old:
+        return 0
+    count = 0
+    pattern = re.compile(rf"(?<!\d)(?<!\d\.){re.escape(old)}(?!\d)(?!\.\d)")
+
+    def rewrite(value, depth: int = 0):
         nonlocal count
+        if isinstance(value, str):
+            updated = pattern.sub(new, value)
+            if updated != value:
+                count += 1
+            return updated
+        if isinstance(value, list) and depth < 8:
+            return [rewrite(item, depth + 1) for item in value]
+        return value
+
+    def walk(node) -> None:
         if isinstance(node, dict):
-            for key in list(node.keys()):
-                child_path = f"{key_path}.{key}" if key_path else key
-                if (
-                    isinstance(node[key], str)
-                    and child_path.rsplit(".", 1)[-1] in {"url", "url64", "url_arm64"}
-                    and not child_path.startswith("checkver")
-                ):
-                    if old and old in node[key]:
-                        node[key] = node[key].replace(old, new)
-                        count += 1
+            for key, value in node.items():
+                if key == "checkver":
+                    continue
+                if key in _URL_KEYS and isinstance(value, (str, list)):
+                    node[key] = rewrite(value)
                 else:
-                    walk(node[key], child_path)
+                    walk(value)
         elif isinstance(node, list):
-            for index, value in enumerate(node):
-                walk(value, f"{key_path}[{index}]")
+            for item in node:
+                walk(item)
 
     walk(manifest)
     return count
 
 
-def _rehash(manifest: dict, name: str) -> int:
-    """Re-download every architecture URL and refill hash. Returns the success count."""
-    done = 0
+def _rehash(manifest: dict, name: str) -> tuple[int, int]:
+    """Re-download every architecture URL and refill hash.
+
+    Returns (ok, failed) counts so the caller can refuse to persist a manifest
+    whose hashes no longer match the URLs they sit next to.
+    """
+    done = failed = 0
     tasks: list[tuple[str, str]] = []
     if isinstance(manifest.get("url"), str):
         tasks.append(("hash", manifest["url"]))
@@ -544,6 +607,7 @@ def _rehash(manifest: dict, name: str) -> int:
             digest = L.sha256_url(url)
         except Exception as exc:  # noqa: BLE001
             print(f"  [WARN] {name}: {key} download failed -- {exc}")
+            failed += 1
             continue
         if key == "hash":
             manifest["hash"] = digest
@@ -552,7 +616,74 @@ def _rehash(manifest: dict, name: str) -> int:
             manifest["architecture"][arch]["hash"] = digest
         print(f"  {key} = {digest}")
         done += 1
-    return done
+    return done, failed
+
+
+_UPDATE_POOL_SIZE = 8
+
+_UPDATE_TLS = threading.local()
+
+
+class _ThreadLocalStream:
+    """Route each worker thread's prints into its own buffer.
+
+    ``cmd_update`` runs network probes on a thread pool; direct prints from 8
+    workers would interleave mid-line. Buffering per thread and replaying in
+    manifest order makes the concurrent sweep read exactly like the serial one.
+    """
+
+    def __init__(self, fallback, attr: str):
+        self._fallback = fallback
+        self._attr = attr
+
+    def _target(self):
+        return getattr(_UPDATE_TLS, self._attr, None) or self._fallback
+
+    def write(self, data):
+        return self._target().write(data)
+
+    def flush(self):
+        return self._target().flush()
+
+    def __getattr__(self, name):
+        return getattr(self._fallback, name)
+
+
+def _run_update_pool(
+    names: list[str], args: argparse.Namespace, root: Path, bucket: Path
+) -> list[tuple[str, int]]:
+    """Probe every manifest on a small thread pool; results stay in input order."""
+
+    def task(name: str) -> tuple[str, int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        _UPDATE_TLS.out, _UPDATE_TLS.err = out, err
+        try:
+            code = _update_one(name, args, root, bucket)
+        except Exception as exc:  # noqa: BLE001
+            code = 1
+            err.write(f"[update] {name}  ->  [FAIL] unexpected error: {exc}\n")
+        finally:
+            _UPDATE_TLS.out = _UPDATE_TLS.err = None
+        return name, code, out.getvalue(), err.getvalue()
+
+    saved_out, saved_err = sys.stdout, sys.stderr
+    sys.stdout = _ThreadLocalStream(saved_out, "out")
+    sys.stderr = _ThreadLocalStream(saved_err, "err")
+    try:
+        with ThreadPoolExecutor(max_workers=_UPDATE_POOL_SIZE) as pool:
+            futures = [pool.submit(task, name) for name in names]
+            collected = [future.result() for future in futures]
+    finally:
+        sys.stdout, sys.stderr = saved_out, saved_err
+
+    results: list[tuple[str, int]] = []
+    for name, code, out, err in collected:
+        if out:
+            sys.stdout.write(out)
+        if err:
+            sys.stderr.write(err)
+        results.append((name, code))
+    return results
 
 
 def cmd_update(args: argparse.Namespace) -> int:
@@ -566,6 +697,22 @@ def cmd_update(args: argparse.Namespace) -> int:
             "error: name the target with --name <app>, or use --all.", file=sys.stderr
         )
         return 2
+
+    # A sweep that hits the network (--checkver / --rehash) spends nearly all
+    # its time waiting on HTTP, so independent manifests can be probed in
+    # parallel (up to 8 at a time) and reported in manifest order.
+    if args.all and (args.checkver or args.rehash) and len(names) > 1:
+        results = _run_update_pool(names, args, root, bucket)
+        failed = [name for name, code in results if code]
+        if failed:
+            print(
+                f"update sweep: {len(names) - len(failed)}/{len(names)} ok; "
+                f"failed: {', '.join(failed)}",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"update sweep: {len(names)}/{len(names)} ok")
+        return 0
 
     exit_code = 0
     for name in names:
@@ -682,9 +829,15 @@ def _update_one(name: str, args: argparse.Namespace, root: Path, bucket: Path) -
     # Recompute hash only after every version/URL change above, so each hash is
     # paired with the URL it will actually be checked against. Doing this earlier
     # (or leaving the checkver bump branch a no-op) wrote the pre-bump URL's hash.
+    rehash_failed = 0
     if args.rehash:
-        count = _rehash(manifest, name)
+        count, rehash_failed = _rehash(manifest, name)
         changed.append(f"rehash ({count} hash value(s) updated)")
+        if rehash_failed:
+            print(
+                f"  [WARN] {name}: rehash failed for {rehash_failed} URL(s)",
+                file=sys.stderr,
+            )
     if args.hash_from_file:
         digest = L.sha256_file(Path(args.hash_from_file))
         if "architecture" in manifest:
@@ -708,6 +861,21 @@ def _update_one(name: str, args: argparse.Namespace, root: Path, bucket: Path) -
     if not changed:
         print("  nothing to change.")
         return 0
+
+    homepage_value = manifest.get("homepage")
+    if homepage_value:
+        try:
+            L._check_homepage(homepage_value)
+        except L.SmError as exc:
+            print(f"  [FAIL] {name}: {exc}", file=sys.stderr)
+            return 1
+
+    if rehash_failed and not args.force:
+        print(
+            "  write aborted; rehash failed (pass --force to write anyway).",
+            file=sys.stderr,
+        )
+        return 1
 
     # key order: keep the original order by default and only slot new fields into their canonical spot; --reorder rewrites everything
     if args.reorder:
@@ -738,11 +906,12 @@ def _update_one(name: str, args: argparse.Namespace, root: Path, bucket: Path) -
         print(f"  OK wrote {path}")
 
     if args.readme and not args.dry_run:
-        _sync_readme(root, {"name": name, "section": args.section}, manifest, args)
+        with _README_LOCK:
+            _sync_readme(root, {"name": name, "section": args.section}, manifest, args)
 
     if errors:
         report_findings(findings)
-    return 0
+    return 1 if rehash_failed else 0
 
 
 # --------------------------------------------------------------------------
@@ -934,11 +1103,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  lint:     python scripts/scoop_manifest.py lint --fix-format\n"
         ),
     )
-    parser.add_argument(
-        "--repo",
-        help="bucket repo root (default: $env:Scoop/buckets/extras-plus, else the "
-        "nearest ancestor holding bucket/ and README.md)",
-    )
+    add_repo_argument(parser)
     sub = parser.add_subparsers(dest="command", required=True)
 
     # --- generate ---
@@ -1127,6 +1292,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="no_readme",
         help="do not sync the README summary table",
     )
+    add_repo_argument(gen, parser)
     gen.set_defaults(func=cmd_generate)
 
     # --- update ---
@@ -1197,6 +1363,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="print the resulting JSON to stdout",
     )
     upd.add_argument("--force", action="store_true", help="ignore self-check errors")
+    add_repo_argument(upd, parser)
     upd.set_defaults(func=cmd_update)
 
     # --- lint ---
@@ -1237,6 +1404,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print per-phase lint wall-clock timings to stderr",
     )
+    add_repo_argument(lint, parser)
     lint.set_defaults(func=cmd_lint)
 
     return parser

@@ -1,18 +1,14 @@
 # Profile fragment: main-plus. Executed into sm_lib's namespace.
 
 import difflib
-import hashlib
 import json
 import os
 import re
-import urllib.error
-import urllib.request
 from collections import OrderedDict
 from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from typing import cast
@@ -43,19 +39,17 @@ if TYPE_CHECKING:
         _b_redirect_arch,
         _b_webpage_regex,
         _base,
+        _check_checkver_regex,
+        _escape_cell,
         _finish,
         _pick,
         _place_urls,
-        _py_pattern,
-        _read_capped,
         _render_table,
-        _repo_from_manifest,
         _sorted_by,
         _split_row,
         _validate_catalog,
         assets_dir,
         github_repo_of,
-        jsonpath_get,
         load_recipes,
         readme_app_names,
         recipe_by_id,
@@ -399,210 +393,6 @@ def build_manifest(spec: dict) -> OrderedDict:
     return builder(merged)
 
 
-def _request_headers(url: str) -> dict[str, str]:
-    """User-Agent, plus a GitHub token when one sits in the environment.
-
-    Unauthenticated api.github.com calls are capped at 60 requests per hour,
-    which a `--all --checkver` sweep blows through; past the cap every
-    GitHub-backed manifest reports "GitHub API returned 403" and looks broken.
-    GITHUB_TOKEN / GH_TOKEN lift the cap and cost nothing when unset.
-    """
-    headers = {"User-Agent": USER_AGENT}
-    if urlsplit(url).hostname == "api.github.com":
-        for name in ("GITHUB_TOKEN", "GH_TOKEN"):
-            token = os.environ.get(name, "").strip()
-            if token:
-                headers["Authorization"] = f"token {token}"
-                break
-    return headers
-
-
-class _TokenSafeRedirect(urllib.request.HTTPRedirectHandler):
-    """Strip Authorization when a redirect crosses host or downgrades to http.
-
-    urllib copies request headers onto the redirect target (only content
-    headers are dropped). Without this guard a 30x from api.github.com to a
-    CDN or an attacker-controlled host would forward GITHUB_TOKEN / GH_TOKEN.
-    A hostname-only check still leaks on https -> http to the same host, so
-    the scheme must be https as well.
-    """
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if redirected is not None:
-            old = urlsplit(req.full_url)
-            new = urlsplit(newurl)
-            if new.hostname != old.hostname or new.scheme != "https":
-                redirected.remove_header("Authorization")
-        return redirected
-
-
-_TOKEN_OPENER = urllib.request.build_opener(_TokenSafeRedirect)
-
-
-def http_get(url: str, timeout: int = 30) -> bytes:
-    request = urllib.request.Request(url, headers=_request_headers(url))
-    with _TOKEN_OPENER.open(request, timeout=timeout) as response:
-        return _read_capped(response, url)
-
-
-def sha256_url(url: str, timeout: int = 120) -> str:
-    """Stream the download and compute sha256; the #/fragment anchor is dropped."""
-    clean = url.split("#", 1)[0]
-    request = urllib.request.Request(clean, headers=_request_headers(clean))
-    digest = hashlib.sha256()
-    with _TOKEN_OPENER.open(request, timeout=timeout) as response:
-        while True:
-            chunk = response.read(1 << 20)
-            if not chunk:
-                break
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _reverse_flag(value) -> bool:
-    """`checkver.reverse` is spelled either "true" or a JSON boolean; accept both."""
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return value.strip().lower() == "true"
-    return bool(value)
-
-
-def _regex_match(pattern: str, text: str, reverse: bool = False):
-    """The first match, or Scoop's last one when `checkver.reverse` is set.
-
-    Scoop applies the same flag to the regex stage, so a manifest listing many
-    candidates newest-last needs the last match to describe the real version.
-    """
-    pattern = _py_pattern(pattern)
-    if reverse:
-        matches = list(re.finditer(pattern, text))
-        return matches[-1] if matches else None
-    return re.search(pattern, text)
-
-
-def _regex_version(pattern: str, text: str, reverse: bool = False) -> str | None:
-    match = _regex_match(pattern, text, reverse)
-    if not match:
-        return None
-    if "version" in match.re.groupindex:
-        return match.group("version")
-    if match.groups():
-        return match.group(1)
-    return match.group(0)
-
-
-def detect_latest(manifest: dict, name: str = "") -> tuple[str | None, str]:
-    """Return (latest version, note). version is None when detection fails."""
-    checkver = manifest.get("checkver")
-    if checkver is None:
-        return None, "manifest declares no checkver"
-    if isinstance(checkver, str) and checkver.lower() != "github":
-        # Regex shorthand: Scoop scrapes the homepage with it.
-        homepage = manifest.get("homepage")
-        if not homepage:
-            return None, "bare-string checkver needs a homepage to scrape"
-        checkver = OrderedDict([("url", homepage), ("regex", checkver)])
-    bare_github_mismatch = ""
-    if isinstance(checkver, str):
-        repo = _repo_from_manifest(manifest)
-        if not repo:
-            return (
-                None,
-                "checkver is github but no repo can be derived from url/homepage",
-            )
-        # This emulation is deliberately more forgiving than Scoop, which refuses
-        # to derive the repo from the download URL -- so say so out loud, or the
-        # probe reports "up to date" for a manifest whose CI job still fails.
-        if not str(manifest.get("homepage") or "").startswith("https://github.com/"):
-            bare_github_mismatch = (
-                "; but checkver is the bare string 'github' while homepage is not "
-                "github.com, so bin/checkver.ps1 fails on this manifest -- the repo "
-                "above came from the download URL, which Scoop does not use (E012)"
-            )
-        checkver = OrderedDict([("github", f"https://github.com/{repo}")])
-    if not isinstance(checkver, dict):
-        return None, "checkver structure is invalid"
-
-    if checkver.get("script"):
-        return (
-            None,
-            "checkver uses the script form and needs a Scoop environment (bin/checkver.ps1) to probe",
-        )
-
-    target = checkver.get("github") or checkver.get("url")
-    if not target:
-        return None, "checkver has neither github nor url"
-    if checkver.get("github"):
-        repo = github_repo_of(checkver["github"]) or _repo_from_manifest(manifest)
-        if not repo:
-            return None, "cannot derive owner/repo from checkver.github"
-        api = f"https://api.github.com/repos/{repo}/releases?per_page=30"
-        try:
-            payload = json.loads(http_get(api).decode("utf-8", "replace"))
-        except urllib.error.HTTPError as exc:
-            return None, f"GitHub API returned {exc.code} ({api})"
-        except Exception as exc:  # noqa: BLE001
-            return None, f"GitHub API request failed: {exc}"
-        if not isinstance(payload, list):
-            return None, "GitHub API response is not a release list"
-
-        def _version_key(tag: str) -> tuple[int, ...]:
-            parts = re.findall(r"\d+", tag.lstrip("vV"))
-            return tuple(int(part) for part in parts) if parts else (0,)
-
-        tags = []
-        for release in payload:
-            if release.get("draft") or release.get("prerelease"):
-                continue
-            tags.append(release.get("tag_name") or "")
-        if not tags:
-            return None, f"{repo} has no usable stable release"
-        tag = max(tags, key=_version_key)
-        return tag.lstrip("vV"), f"github releases of {repo}{bare_github_mismatch}"
-
-    try:
-        body = http_get(target).decode("utf-8", "replace")
-    except urllib.error.HTTPError as exc:
-        return None, f"request to {target} returned {exc.code}"
-    except Exception as exc:  # noqa: BLE001
-        return None, f"request to {target} failed: {exc}"
-
-    if checkver.get("jsonpath"):
-        try:
-            payload = json.loads(body)
-        except json.JSONDecodeError as exc:
-            return None, f"checkver.url response is not valid JSON: {exc}"
-        value = jsonpath_get(payload, checkver["jsonpath"])
-        if value is None:
-            return None, f"jsonpath {checkver['jsonpath']} matched nothing"
-        body = str(value)
-
-    reverse = _reverse_flag(checkver.get("reverse"))
-
-    version = None
-    if checkver.get("regex"):
-        version = _regex_version(checkver["regex"], body, reverse)
-        if version is None:
-            return None, f"regex {checkver['regex']} matched nothing"
-    else:
-        version = body.strip()
-
-    if checkver.get("replace"):
-        template = checkver["replace"]
-        match = (
-            _regex_match(checkver["regex"], body, reverse)
-            if checkver.get("regex")
-            else None
-        )
-        if match and match.groupdict():
-            for key, value in match.groupdict().items():
-                template = template.replace("${" + key + "}", value or "")
-        version = template
-    return version, f"checkver {target}"
-
-
 RULES = OrderedDict(
     [
         ("E001", ("error", "manifest is not valid JSON / top level is not an object")),
@@ -800,12 +590,17 @@ def _rule_E005(state: _LintState) -> None:
     if isinstance(checkver, str):
         if checkver.lower() == "github":
             _rule_E012(state, checkver)
-        elif not manifest.get("homepage"):
-            # Any other string is the regex shorthand, which Scoop runs against
-            # the homepage -- so without one there is nothing to scrape.
-            state.add(
-                "E005", "bare-string checkver needs a homepage to scrape", "checkver"
-            )
+        else:
+            if not manifest.get("homepage"):
+                # Any other string is the regex shorthand, which Scoop runs
+                # against the homepage -- so without one there is nothing to
+                # scrape.
+                state.add(
+                    "E005",
+                    "bare-string checkver needs a homepage to scrape",
+                    "checkver",
+                )
+            _check_checkver_regex(state, checkver)
         return
     if isinstance(checkver, dict):
         if not checkver:
@@ -816,6 +611,8 @@ def _rule_E005(state: _LintState) -> None:
             state.add(
                 "E005", "checkver has unknown keys: " + ", ".join(unknown), "checkver"
             )
+        if checkver.get("regex") is not None:
+            _check_checkver_regex(state, checkver["regex"])
         _rule_E013(state, checkver)
         if not (
             checkver.get("github")
@@ -991,7 +788,7 @@ def _build_summary_tables(readme_text: str) -> list[SummaryTable]:
 
 def app_cell(name: str, homepage: str) -> str:
     """The first cell of a summary row: a markdown link to the upstream page."""
-    return f"[{name}]({homepage})"
+    return f"[{name}]({_escape_cell(homepage)})"
 
 
 def _locate_summary_table(

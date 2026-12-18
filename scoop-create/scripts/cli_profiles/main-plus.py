@@ -9,6 +9,7 @@ from pathlib import Path
 
 import sm_lib as L
 from scoop_manifest import (
+    _README_LOCK,
     _del_path,
     _generate_one,
     _json_arg,
@@ -19,6 +20,7 @@ from scoop_manifest import (
     _safe_name,
     _set_path,
     _tokenize,
+    add_repo_argument,
     cmd_lint,
     cmd_update,
     readme_text_of,
@@ -65,8 +67,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
 def _collect_specs(args: argparse.Namespace, catalog: dict) -> list[dict]:
     specs: list[dict] = []
     if args.from_file:
-        _safe_name(args.from_file)
-        path = Path(args.from_file)
+        path = Path(args.from_file).expanduser()
         if not path.is_file():
             raise L.SmError(f"--from file does not exist: {path}")
         try:
@@ -189,10 +190,11 @@ def _sync_readme(
         )
         return
     auto_mark = (L.load_recipes().get("readme") or {}).get("auto_mark", "✓")
+    homepage = L._check_homepage(manifest.get("homepage", ""))
     values = {
         # None means "keep what the row already has": the language is optional,
         # and the note column does not even exist in this bucket.
-        L.APP_COLUMN: L.app_cell(spec["name"], manifest.get("homepage", "")),
+        L.APP_COLUMN: L.app_cell(spec["name"], homepage),
         L.LANGUAGE_COLUMN: spec.get("language"),
         L.AUTO_COLUMN: auto_mark,
         L.NOTE_COLUMN: None,
@@ -317,9 +319,15 @@ def _update_one(name: str, args: argparse.Namespace, root: Path, bucket: Path) -
     # Recompute hash only after every version/URL change above, so each hash is
     # paired with the URL it will actually be checked against. Doing this earlier
     # (or leaving the checkver bump branch a no-op) wrote the pre-bump URL's hash.
+    rehash_failed = 0
     if args.rehash:
-        count = _rehash(manifest, name)
+        count, rehash_failed = _rehash(manifest, name)
         changed.append(f"rehash ({count} hash value(s) updated)")
+        if rehash_failed:
+            print(
+                f"  [WARN] {name}: rehash failed for {rehash_failed} URL(s)",
+                file=sys.stderr,
+            )
     if args.hash_from_file:
         digest = L.sha256_file(Path(args.hash_from_file))
         if "architecture" in manifest:
@@ -343,6 +351,21 @@ def _update_one(name: str, args: argparse.Namespace, root: Path, bucket: Path) -
     if not changed:
         print("  nothing to change.")
         return 0
+
+    homepage_value = manifest.get("homepage")
+    if homepage_value:
+        try:
+            L._check_homepage(homepage_value)
+        except L.SmError as exc:
+            print(f"  [FAIL] {name}: {exc}", file=sys.stderr)
+            return 1
+
+    if rehash_failed and not args.force:
+        print(
+            "  write aborted; rehash failed (pass --force to write anyway).",
+            file=sys.stderr,
+        )
+        return 1
 
     # key order: keep the original order by default and only slot new fields into their canonical spot; --reorder rewrites everything
     if args.reorder:
@@ -373,20 +396,21 @@ def _update_one(name: str, args: argparse.Namespace, root: Path, bucket: Path) -
         print(f"  OK wrote {path}")
 
     if args.readme and not args.dry_run:
-        _sync_readme(
-            root,
-            {
-                "name": name,
-                "section": args.section,
-                "language": getattr(args, "language", None),
-            },
-            manifest,
-            args,
-        )
+        with _README_LOCK:
+            _sync_readme(
+                root,
+                {
+                    "name": name,
+                    "section": args.section,
+                    "language": getattr(args, "language", None),
+                },
+                manifest,
+                args,
+            )
 
     if errors:
         report_findings(findings)
-    return 0
+    return 1 if rehash_failed else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -403,11 +427,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  lint:     python scripts/scoop_manifest.py lint --fix-format\n"
         ),
     )
-    parser.add_argument(
-        "--repo",
-        help="bucket repo root; without it the cwd is walked upwards and then "
-        "$Scoop/buckets/main-plus is used",
-    )
+    add_repo_argument(parser)
     sub = parser.add_subparsers(dest="command", required=True)
 
     # --- generate ---
@@ -607,6 +627,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="no_readme",
         help="do not sync the README summary table",
     )
+    add_repo_argument(gen, parser)
     gen.set_defaults(func=cmd_generate)
 
     # --- update ---
@@ -678,6 +699,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="print the resulting JSON to stdout",
     )
     upd.add_argument("--force", action="store_true", help="ignore self-check errors")
+    add_repo_argument(upd, parser)
     upd.set_defaults(func=cmd_update)
 
     # --- lint ---
@@ -718,6 +740,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print per-phase lint wall-clock timings to stderr",
     )
+    add_repo_argument(lint, parser)
     lint.set_defaults(func=cmd_lint)
 
     return parser

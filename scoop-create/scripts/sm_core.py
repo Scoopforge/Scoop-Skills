@@ -22,6 +22,7 @@ from collections import OrderedDict
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 USER_AGENT = "scoop-extras-plus/1.0 (+https://github.com/Scoopforge/Extras-Plus)"
 
@@ -181,6 +182,10 @@ CHECKVER_ORDER = [
     "reverse",
     "useragent",
 ]
+
+# Scoop accepts the short spellings `re` / `jp` as synonyms of `regex` /
+# `jsonpath`; manifests in the wild use both.
+CHECKVER_ALIASES = {"re": "regex", "jp": "jsonpath"}
 
 
 AUTOUPDATE_ORDER = ["architecture", "url", "hash", "extract_dir", "bin", "shortcuts"]
@@ -673,7 +678,7 @@ def _base(spec: dict) -> OrderedDict:
     _apply_comment(manifest, spec)
     manifest["version"] = spec["version"]
     manifest["description"] = spec["desc"]
-    manifest["homepage"] = spec["homepage"]
+    manifest["homepage"] = _check_homepage(spec["homepage"])
     manifest["license"] = spec["license"]
     _apply_notes(manifest, spec)
     return manifest
@@ -1034,6 +1039,11 @@ def build_manifest(spec: dict) -> OrderedDict:
 # allocate an unbounded buffer. Downloads that hash a payload use sha256_url().
 MAX_HTTP_BYTES = 8 << 20  # 8 MiB
 
+# Manifest-supplied regexes run against untrusted upstream pages; cap the text
+# fed to the regex engine so a pathological pattern cannot backtrack over the
+# whole 8 MiB response body.
+MAX_REGEX_TEXT = 1 << 20  # 1 MiB
+
 
 def _read_capped(response, url: str, limit: int = MAX_HTTP_BYTES) -> bytes:
     """Read at most ``limit`` bytes; raise SmError if the body is larger."""
@@ -1043,18 +1053,107 @@ def _read_capped(response, url: str, limit: int = MAX_HTTP_BYTES) -> bytes:
     return data
 
 
+def _require_http_url(url: str) -> str:
+    """Accept only absolute http(s) URLs; refuse file://, data: and relative paths.
+
+    Manifest-supplied URLs reach ``urlopen`` directly (checkver url, download
+    URLs, --rehash); without this guard a crafted manifest can read local files.
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError as exc:
+        raise SmError(f"invalid URL {url!r}: {exc}") from exc
+    if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+        raise SmError(f"unsupported URL (only http/https allowed): {url!r}")
+    return url
+
+
+def _check_homepage(homepage: str) -> str:
+    """Validate a homepage before it reaches a manifest or a README table cell.
+
+    The homepage is rendered as ``[name](homepage)`` inside a markdown table:
+    whitespace or a newline breaks the row, and ``|`` / parentheses break the
+    cell or the link. Reject them up front instead of corrupting the README.
+    """
+    if not isinstance(homepage, str) or not homepage:
+        raise SmError("homepage must be a non-empty URL")
+    if any(ch.isspace() for ch in homepage):
+        raise SmError(
+            f"homepage must be a single-line URL without whitespace: {homepage!r}"
+        )
+    if any(ch in homepage for ch in "|()"):
+        raise SmError(
+            "homepage must not contain '|', '(' or ')': "
+            f"it breaks the README table/link (got {homepage!r})"
+        )
+    try:
+        parts = urlsplit(homepage)
+    except ValueError as exc:
+        raise SmError(f"invalid homepage URL {homepage!r}: {exc}") from exc
+    if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+        raise SmError(f"homepage must be an absolute http(s) URL: {homepage!r}")
+    return homepage
+
+
+def _escape_cell(value: str) -> str:
+    """Escape a literal pipe in a table cell so it cannot split the row."""
+    return re.sub(r"(?<!\\)\|", r"\\|", value)
+
+
+def _request_headers(url: str) -> dict[str, str]:
+    """User-Agent, plus a GitHub token when one sits in the environment.
+
+    Unauthenticated api.github.com calls are capped at 60 requests per hour,
+    which a `--all --checkver` sweep blows through; past the cap every
+    GitHub-backed manifest reports "GitHub API returned 403" and looks broken.
+    GITHUB_TOKEN / GH_TOKEN lift the cap and cost nothing when unset.
+    """
+    headers = {"User-Agent": USER_AGENT}
+    if urlsplit(url).hostname == "api.github.com":
+        for name in ("GITHUB_TOKEN", "GH_TOKEN"):
+            token = os.environ.get(name, "").strip()
+            if token:
+                headers["Authorization"] = f"token {token}"
+                break
+    return headers
+
+
+class _TokenSafeRedirect(urllib.request.HTTPRedirectHandler):
+    """Strip Authorization when a redirect crosses host or downgrades to http.
+
+    urllib copies request headers onto the redirect target (only content
+    headers are dropped). Without this guard a 30x from api.github.com to a
+    CDN or an attacker-controlled host would forward GITHUB_TOKEN / GH_TOKEN.
+    A hostname-only check still leaks on https -> http to the same host, so
+    the scheme must be https as well.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None:
+            old = urlsplit(req.full_url)
+            new = urlsplit(newurl)
+            if new.hostname != old.hostname or new.scheme != "https":
+                redirected.remove_header("Authorization")
+        return redirected
+
+
+_TOKEN_OPENER = urllib.request.build_opener(_TokenSafeRedirect)
+
+
 def http_get(url: str, timeout: int = 30) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    _require_http_url(url)
+    request = urllib.request.Request(url, headers=_request_headers(url))
+    with _TOKEN_OPENER.open(request, timeout=timeout) as response:
         return _read_capped(response, url)
 
 
 def sha256_url(url: str, timeout: int = 120) -> str:
     """Stream the download and compute sha256; the #/fragment anchor is dropped."""
-    clean = url.split("#", 1)[0]
-    request = urllib.request.Request(clean, headers={"User-Agent": USER_AGENT})
+    clean = _require_http_url(url.split("#", 1)[0])
+    request = urllib.request.Request(clean, headers=_request_headers(clean))
     digest = hashlib.sha256()
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with _TOKEN_OPENER.open(request, timeout=timeout) as response:
         while True:
             chunk = response.read(1 << 20)
             if not chunk:
@@ -1111,8 +1210,54 @@ def _py_pattern(pattern: str) -> str:
     return re.sub(r"\(\?<(?![=!])([A-Za-z_]\w*)>", r"(?P<\1>", pattern)
 
 
-def _regex_version(pattern: str, text: str) -> str | None:
-    match = re.search(_py_pattern(pattern), text)
+def _compile_regex(pattern):
+    """Compile a manifest-supplied regex; raise ``re.error`` on bad syntax/type."""
+    if not isinstance(pattern, str):
+        raise re.error(f"regex must be a string, got {type(pattern).__name__}")
+    return re.compile(_py_pattern(pattern))
+
+
+def _reverse_flag(value) -> bool:
+    """`checkver.reverse` is spelled either "true" or a JSON boolean; accept both."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return bool(value)
+
+
+def normalize_checkver(checkver: dict) -> dict:
+    """Map alias keys (`re`, `jp`) onto their canonical spelling, keeping order.
+
+    A manifest may carry both spellings; the canonical key wins, which matches
+    Scoop's own precedence.
+    """
+    out: OrderedDict = OrderedDict()
+    for key, value in checkver.items():
+        canonical = CHECKVER_ALIASES.get(key, key)
+        if canonical in out:
+            continue
+        out[canonical] = value
+    return out
+
+
+def _regex_match(pattern, text: str, reverse: bool = False):
+    """The first match, or Scoop's last one when `checkver.reverse` is set.
+
+    Scoop applies the same flag to the regex stage, so a manifest listing many
+    candidates newest-last needs the last match to describe the real version.
+    """
+    compiled = _compile_regex(pattern)
+    if len(text) > MAX_REGEX_TEXT:
+        text = text[:MAX_REGEX_TEXT]
+    if reverse:
+        matches = list(compiled.finditer(text))
+        return matches[-1] if matches else None
+    return compiled.search(text)
+
+
+def _regex_version(pattern, text: str, reverse: bool = False) -> str | None:
+    match = _regex_match(pattern, text, reverse)
     if not match:
         return None
     if "version" in match.re.groupindex:
@@ -1120,6 +1265,18 @@ def _regex_version(pattern: str, text: str) -> str | None:
     if match.groups():
         return match.group(1)
     return match.group(0)
+
+
+def _check_checkver_regex(state: _LintState, regex) -> None:
+    """E005: reject a checkver regex that cannot compile.
+
+    The pattern is compiled at probe time; an invalid one used to pass lint and
+    then crash `upd --checkver` with a traceback.
+    """
+    try:
+        _compile_regex(regex)
+    except re.error as exc:
+        state.add("E005", f"checkver.regex is not a valid regex: {exc}", "checkver")
 
 
 def jsonpath_get(data, path: str):
@@ -1154,6 +1311,7 @@ def detect_latest(manifest: dict, name: str = "") -> tuple[str | None, str]:
         if not homepage:
             return None, "bare-string checkver needs a homepage to scrape"
         checkver = OrderedDict([("url", homepage), ("regex", checkver)])
+    bare_github_mismatch = ""
     if isinstance(checkver, str):
         repo = _repo_from_manifest(manifest)
         if not repo:
@@ -1161,9 +1319,20 @@ def detect_latest(manifest: dict, name: str = "") -> tuple[str | None, str]:
                 None,
                 "checkver is github but no repo can be derived from url/homepage",
             )
+        # This emulation is deliberately more forgiving than Scoop, which refuses
+        # to derive the repo from the download URL -- so say so out loud, or the
+        # probe reports "up to date" for a manifest whose CI job still fails.
+        if not str(manifest.get("homepage") or "").startswith("https://github.com/"):
+            bare_github_mismatch = (
+                "; but checkver is the bare string 'github' while homepage is not "
+                "github.com, so bin/checkver.ps1 fails on this manifest -- the repo "
+                "above came from the download URL, which Scoop does not use (E012)"
+            )
         checkver = OrderedDict([("github", f"https://github.com/{repo}")])
     if not isinstance(checkver, dict):
         return None, "checkver structure is invalid"
+    if "re" in checkver or "jp" in checkver:
+        checkver = normalize_checkver(checkver)
 
     if checkver.get("script"):
         return (
@@ -1178,7 +1347,9 @@ def detect_latest(manifest: dict, name: str = "") -> tuple[str | None, str]:
         repo = github_repo_of(checkver["github"]) or _repo_from_manifest(manifest)
         if not repo:
             return None, "cannot derive owner/repo from checkver.github"
-        api = f"https://api.github.com/repos/{repo}/releases?per_page=30"
+        # Only the newest stable release is needed; 10 keeps the payload small
+        # while still covering a burst of pre-releases at the top of the list.
+        api = f"https://api.github.com/repos/{repo}/releases?per_page=10"
         try:
             payload = json.loads(http_get(api).decode("utf-8", "replace"))
         except urllib.error.HTTPError as exc:
@@ -1200,7 +1371,7 @@ def detect_latest(manifest: dict, name: str = "") -> tuple[str | None, str]:
         if not tags:
             return None, f"{repo} has no usable stable release"
         tag = max(tags, key=_version_key)
-        return tag.lstrip("vV"), f"github releases of {repo}"
+        return tag.lstrip("vV"), f"github releases of {repo}{bare_github_mismatch}"
 
     try:
         body = http_get(target).decode("utf-8", "replace")
@@ -1219,25 +1390,29 @@ def detect_latest(manifest: dict, name: str = "") -> tuple[str | None, str]:
             return None, f"jsonpath {checkver['jsonpath']} matched nothing"
         body = str(value)
 
+    reverse = _reverse_flag(checkver.get("reverse"))
     version = None
-    if checkver.get("regex"):
-        version = _regex_version(checkver["regex"], body)
-        if version is None:
-            return None, f"regex {checkver['regex']} matched nothing"
-    else:
-        version = body.strip()
+    try:
+        if checkver.get("regex"):
+            version = _regex_version(checkver["regex"], body, reverse)
+            if version is None:
+                return None, f"regex {checkver['regex']} matched nothing"
+        else:
+            version = body.strip()
 
-    if checkver.get("replace"):
-        template = checkver["replace"]
-        match = (
-            re.search(_py_pattern(checkver["regex"]), body)
-            if checkver.get("regex")
-            else None
-        )
-        if match and match.groupdict():
-            for key, value in match.groupdict().items():
-                template = template.replace("${" + key + "}", value or "")
-        version = template
+        if checkver.get("replace"):
+            template = checkver["replace"]
+            match = (
+                _regex_match(checkver["regex"], body, reverse)
+                if checkver.get("regex")
+                else None
+            )
+            if match and match.groupdict():
+                for key, value in match.groupdict().items():
+                    template = template.replace("${" + key + "}", value or "")
+            version = template
+    except re.error as exc:
+        return None, f"invalid checkver regex {checkver.get('regex')!r}: {exc}"
     return version, f"checkver {target}"
 
 
@@ -1664,12 +1839,17 @@ def _rule_E005(state: _LintState) -> None:
         return
     checkver = state.checkver
     if isinstance(checkver, str):
-        if checkver.lower() != "github" and not manifest.get("homepage"):
-            # Any other string is the regex shorthand, which Scoop runs against
-            # the homepage -- so without one there is nothing to scrape.
-            state.add(
-                "E005", "bare-string checkver needs a homepage to scrape", "checkver"
-            )
+        if checkver.lower() != "github":
+            if not manifest.get("homepage"):
+                # Any other string is the regex shorthand, which Scoop runs
+                # against the homepage -- so without one there is nothing to
+                # scrape.
+                state.add(
+                    "E005",
+                    "bare-string checkver needs a homepage to scrape",
+                    "checkver",
+                )
+            _check_checkver_regex(state, checkver)
         return
     if isinstance(checkver, dict):
         if not checkver:
@@ -1680,6 +1860,8 @@ def _rule_E005(state: _LintState) -> None:
             state.add(
                 "E005", "checkver has unknown keys: " + ", ".join(unknown), "checkver"
             )
+        if checkver.get("regex") is not None:
+            _check_checkver_regex(state, checkver["regex"])
         if not (
             checkver.get("github")
             or checkver.get("url")
@@ -2039,7 +2221,7 @@ def scan_line_endings(repo_root: Path) -> list[Finding]:
 
 def _split_row(line: str) -> list[str]:
     body = line.strip().removeprefix("|").removesuffix("|")
-    return [cell.strip() for cell in body.split("|")]
+    return [cell.strip() for cell in re.split(r"(?<!\\)\|", body)]
 
 
 def _center(text: str, width: int) -> str:
@@ -2155,7 +2337,7 @@ def _build_summary_tables(readme_text: str) -> list[SummaryTable]:
 def summary_entry(
     name: str, homepage: str, note: str = "", auto: str = "✓"
 ) -> list[str]:
-    return [f"[{name}]({homepage})", auto, note]
+    return [f"[{name}]({_escape_cell(homepage)})", auto, note]
 
 
 def _locate_summary_table(

@@ -293,7 +293,11 @@ def check_paths(check: Checker) -> None:
         root / "SKILL.md",
         *sorted((root / "assets").glob("*.jsonc")),
         *sorted((root / "references").glob("*.md")),
-        *sorted((root / "scripts").glob("*.py")),
+        *sorted(
+            path
+            for path in (root / "scripts").rglob("*.py")
+            if "__pycache__" not in path.parts
+        ),
     ]
     hard: list[str] = [
         f"{path.name}: {match.group(0)}"

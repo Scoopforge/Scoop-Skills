@@ -8,6 +8,7 @@ from pathlib import Path
 
 import sm_lib as L
 from scoop_manifest import (
+    _README_LOCK,
     _collect_specs,
     _del_path,
     _generate_one,
@@ -228,9 +229,15 @@ def _update_one(name: str, args: argparse.Namespace, root: Path, bucket: Path) -
     # Recompute hash only after every version/URL change above, so each hash is
     # paired with the URL it will actually be checked against. Doing this earlier
     # (or leaving the checkver bump branch a no-op) wrote the pre-bump URL's hash.
+    rehash_failed = 0
     if args.rehash:
-        count = _rehash(manifest, name)
+        count, rehash_failed = _rehash(manifest, name)
         changed.append(f"rehash ({count} hash value(s) updated)")
+        if rehash_failed:
+            print(
+                f"  [WARN] {name}: rehash failed for {rehash_failed} URL(s)",
+                file=sys.stderr,
+            )
     if args.hash_from_file:
         digest = L.sha256_file(Path(args.hash_from_file))
         if "architecture" in manifest:
@@ -257,6 +264,21 @@ def _update_one(name: str, args: argparse.Namespace, root: Path, bucket: Path) -
     if not changed and not args.readme:
         print("  nothing to change.")
         return 0
+
+    homepage_value = manifest.get("homepage")
+    if homepage_value:
+        try:
+            L._check_homepage(homepage_value)
+        except L.SmError as exc:
+            print(f"  [FAIL] {name}: {exc}", file=sys.stderr)
+            return 1
+
+    if rehash_failed and not args.force:
+        print(
+            "  write aborted; rehash failed (pass --force to write anyway).",
+            file=sys.stderr,
+        )
+        return 1
 
     # key order: keep the original order by default and only slot new fields into their canonical spot; --reorder rewrites everything
     if args.reorder:
@@ -290,11 +312,12 @@ def _update_one(name: str, args: argparse.Namespace, root: Path, bucket: Path) -
         print("  manifest unchanged; not written")
 
     if args.readme and not args.dry_run:
-        _sync_readme(root, {"name": name, "section": args.section}, manifest, args)
+        with _README_LOCK:
+            _sync_readme(root, {"name": name, "section": args.section}, manifest, args)
 
     if errors:
         report_findings(findings)
-    return 0
+    return 1 if rehash_failed else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
