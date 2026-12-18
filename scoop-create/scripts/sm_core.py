@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import urllib.error
@@ -1044,6 +1045,11 @@ MAX_HTTP_BYTES = 8 << 20  # 8 MiB
 # whole 8 MiB response body.
 MAX_REGEX_TEXT = 1 << 20  # 1 MiB
 
+# A regex from a manifest runs against untrusted upstream text. Python's re has
+# no timeout, so matching happens in a short-lived worker process that can be
+# killed if a pathological pattern starts backtracking.
+REGEX_TIMEOUT_SECONDS = 5.0
+
 
 def _read_capped(response, url: str, limit: int = MAX_HTTP_BYTES) -> bytes:
     """Read at most ``limit`` bytes; raise SmError if the body is larger."""
@@ -1072,8 +1078,9 @@ def _check_homepage(homepage: str) -> str:
     """Validate a homepage before it reaches a manifest or a README table cell.
 
     The homepage is rendered as ``[name](homepage)`` inside a markdown table:
-    whitespace or a newline breaks the row, and ``|`` / parentheses break the
-    cell or the link. Reject them up front instead of corrupting the README.
+    whitespace or a newline breaks the row, and ``|`` splits the cell. Balanced
+    parentheses are valid in URLs and are percent-encoded by ``_escape_cell``
+    when the link is written.
     """
     if not isinstance(homepage, str) or not homepage:
         raise SmError("homepage must be a non-empty URL")
@@ -1081,10 +1088,9 @@ def _check_homepage(homepage: str) -> str:
         raise SmError(
             f"homepage must be a single-line URL without whitespace: {homepage!r}"
         )
-    if any(ch in homepage for ch in "|()"):
+    if "|" in homepage:
         raise SmError(
-            "homepage must not contain '|', '(' or ')': "
-            f"it breaks the README table/link (got {homepage!r})"
+            f"homepage must not contain '|': it breaks the README table cell (got {homepage!r})"
         )
     try:
         parts = urlsplit(homepage)
@@ -1096,8 +1102,9 @@ def _check_homepage(homepage: str) -> str:
 
 
 def _escape_cell(value: str) -> str:
-    """Escape a literal pipe in a table cell so it cannot split the row."""
-    return re.sub(r"(?<!\\)\|", r"\\|", value)
+    """Escape characters that would break a markdown table cell or link."""
+    value = re.sub(r"(?<!\\)\|", r"\\|", value)
+    return value.replace("(", "%28").replace(")", "%29")
 
 
 def _request_headers(url: str) -> dict[str, str]:
@@ -1232,13 +1239,115 @@ def normalize_checkver(checkver: dict) -> dict:
     A manifest may carry both spellings; the canonical key wins, which matches
     Scoop's own precedence.
     """
+    canonical_keys = {k for k in checkver if k not in CHECKVER_ALIASES}
     out: OrderedDict = OrderedDict()
     for key, value in checkver.items():
         canonical = CHECKVER_ALIASES.get(key, key)
         if canonical in out:
             continue
+        if key in CHECKVER_ALIASES and canonical in canonical_keys:
+            continue
         out[canonical] = value
     return out
+
+
+class RegexTimeoutError(SmError):
+    """A manifest-supplied regex exceeded REGEX_TIMEOUT_SECONDS."""
+
+
+_REGEX_WORKER = """\
+import json
+import re
+import sys
+
+data = json.loads(sys.stdin.read())
+compiled = re.compile(data["pattern"])
+text = data["text"]
+match = None
+if data["reverse"]:
+    for item in compiled.finditer(text):
+        match = item
+else:
+    match = compiled.search(text)
+if match is None:
+    print(json.dumps({"matched": False}))
+else:
+    print(json.dumps({
+        "matched": True,
+        "whole": match.group(0),
+        "groups": list(match.groups()),
+        "groupdict": match.groupdict(),
+    }))
+"""
+
+
+class _RegexMatch:
+    """The parts of ``re.Match`` that checkver callers need."""
+
+    def __init__(
+        self,
+        whole: str,
+        groups: list[str | None],
+        named: dict[str, str | None],
+    ) -> None:
+        self._whole = whole
+        self._groups = groups
+        self._named = named
+
+    def group(self, key: int | str = 0) -> str | None:
+        if key == 0:
+            return self._whole
+        if isinstance(key, int):
+            return self._groups[key - 1]
+        return self._named.get(key)
+
+    def groups(self) -> tuple[str | None, ...]:
+        return tuple(self._groups)
+
+    def groupdict(self) -> dict[str, str | None]:
+        return dict(self._named)
+
+
+def _run_regex(pattern: str, text: str, reverse: bool) -> _RegexMatch | None:
+    payload = json.dumps({"pattern": pattern, "text": text, "reverse": reverse})
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-c", _REGEX_WORKER],
+            input=payload,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=REGEX_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RegexTimeoutError(
+            f"regex evaluation exceeded {REGEX_TIMEOUT_SECONDS:g}s"
+        ) from exc
+    except OSError as exc:
+        raise SmError(f"cannot start regex worker: {exc}") from exc
+    if completed.returncode != 0:
+        detail = (completed.stderr.strip().splitlines() or ["unknown error"])[-1]
+        raise SmError(f"regex worker failed: {detail}")
+    try:
+        data = json.loads(completed.stdout)
+    except json.JSONDecodeError as exc:
+        raise SmError("regex worker returned invalid JSON") from exc
+    if not data.get("matched"):
+        return None
+    groups = data.get("groups")
+    named = data.get("groupdict")
+    whole = data.get("whole")
+    return _RegexMatch(
+        whole if isinstance(whole, str) else "",
+        [item if isinstance(item, str) else None for item in groups]
+        if isinstance(groups, list)
+        else [],
+        {
+            str(key): value if isinstance(value, str) else None
+            for key, value in (named.items() if isinstance(named, dict) else ())
+        },
+    )
 
 
 def _regex_match(pattern, text: str, reverse: bool = False):
@@ -1246,22 +1355,21 @@ def _regex_match(pattern, text: str, reverse: bool = False):
 
     Scoop applies the same flag to the regex stage, so a manifest listing many
     candidates newest-last needs the last match to describe the real version.
+    Matching runs in a child process so a catastrophic pattern can be timed out.
     """
-    compiled = _compile_regex(pattern)
+    _compile_regex(pattern)
     if len(text) > MAX_REGEX_TEXT:
         text = text[:MAX_REGEX_TEXT]
-    if reverse:
-        matches = list(compiled.finditer(text))
-        return matches[-1] if matches else None
-    return compiled.search(text)
+    return _run_regex(_py_pattern(pattern), text, reverse)
 
 
 def _regex_version(pattern, text: str, reverse: bool = False) -> str | None:
     match = _regex_match(pattern, text, reverse)
     if not match:
         return None
-    if "version" in match.re.groupindex:
-        return match.group("version")
+    groupdict = match.groupdict()
+    if "version" in groupdict:
+        return groupdict["version"]
     if match.groups():
         return match.group(1)
     return match.group(0)
@@ -1347,30 +1455,22 @@ def detect_latest(manifest: dict, name: str = "") -> tuple[str | None, str]:
         repo = github_repo_of(checkver["github"]) or _repo_from_manifest(manifest)
         if not repo:
             return None, "cannot derive owner/repo from checkver.github"
-        # Only the newest stable release is needed; 10 keeps the payload small
-        # while still covering a burst of pre-releases at the top of the list.
-        api = f"https://api.github.com/repos/{repo}/releases?per_page=10"
+        # /releases/latest returns the newest non-prerelease, non-draft release
+        # object directly, so a repo with more than ten pre-releases still works.
+        api = f"https://api.github.com/repos/{repo}/releases/latest"
         try:
             payload = json.loads(http_get(api).decode("utf-8", "replace"))
         except urllib.error.HTTPError as exc:
             return None, f"GitHub API returned {exc.code} ({api})"
         except Exception as exc:  # noqa: BLE001
             return None, f"GitHub API request failed: {exc}"
-        if not isinstance(payload, list):
-            return None, "GitHub API response is not a release list"
-
-        def _version_key(tag: str) -> tuple[int, ...]:
-            parts = re.findall(r"\d+", tag.lstrip("vV"))
-            return tuple(int(part) for part in parts) if parts else (0,)
-
-        tags = []
-        for release in payload:
-            if release.get("draft") or release.get("prerelease"):
-                continue
-            tags.append(release.get("tag_name") or "")
-        if not tags:
+        if not isinstance(payload, dict):
+            return None, "GitHub API response is not a release object"
+        if payload.get("draft") or payload.get("prerelease"):
             return None, f"{repo} has no usable stable release"
-        tag = max(tags, key=_version_key)
+        tag = payload.get("tag_name")
+        if not isinstance(tag, str) or not tag:
+            return None, f"{repo} has no usable stable release"
         return tag.lstrip("vV"), f"github releases of {repo}{bare_github_mismatch}"
 
     try:
@@ -1413,6 +1513,10 @@ def detect_latest(manifest: dict, name: str = "") -> tuple[str | None, str]:
             version = template
     except re.error as exc:
         return None, f"invalid checkver regex {checkver.get('regex')!r}: {exc}"
+    except RegexTimeoutError as exc:
+        return None, f"checkver regex timed out: {exc}"
+    except SmError as exc:
+        return None, f"checkver regex failed: {exc}"
     return version, f"checkver {target}"
 
 
@@ -1852,6 +1956,10 @@ def _rule_E005(state: _LintState) -> None:
             _check_checkver_regex(state, checkver)
         return
     if isinstance(checkver, dict):
+        # `re` / `jp` are Scoop synonyms, not typos: fold them onto
+        # `regex` / `jsonpath` before the checks below.
+        checkver = normalize_checkver(checkver)
+        state.checkver = checkver
         if not checkver:
             state.add("E005", "checkver is an empty object", "checkver")
         known = set(CHECKVER_ORDER)

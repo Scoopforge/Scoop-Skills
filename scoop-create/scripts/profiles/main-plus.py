@@ -51,6 +51,7 @@ if TYPE_CHECKING:
         assets_dir,
         github_repo_of,
         load_recipes,
+        normalize_checkver,
         readme_app_names,
         recipe_by_id,
     )
@@ -603,6 +604,10 @@ def _rule_E005(state: _LintState) -> None:
             _check_checkver_regex(state, checkver)
         return
     if isinstance(checkver, dict):
+        # `re` / `jp` are Scoop synonyms, not typos: fold them onto
+        # `regex` / `jsonpath` before the checks below.
+        checkver = normalize_checkver(checkver)
+        state.checkver = checkver
         if not checkver:
             state.add("E005", "checkver is an empty object", "checkver")
         known = set(CHECKVER_ORDER)

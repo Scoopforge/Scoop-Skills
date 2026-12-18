@@ -7,11 +7,14 @@ Covered:
 4. http_get / sha256_url refuse non-http(s) schemes;
 5. --repo is accepted before and after the subcommand;
 6. --from accepts a path that contains directories;
-7. a homepage that would break a README table cell is rejected up front;
+7. a homepage that would break a README table cell is rejected up front, while
+   parentheses in a valid URL are percent-encoded in the App cell;
 8. invalid checkver regexes fail lint (E005), fail the probe with a note instead
-   of a traceback, and regex input is capped at MAX_REGEX_TEXT;
+   of a traceback, regex input is capped at MAX_REGEX_TEXT, the `re`/`jp`
+   aliases are accepted by lint and probes, and a catastrophic pattern times
+   out instead of hanging;
 9. GitHub token headers / redirect stripping live in sm_core for every profile,
-   GitHub release probes ask for per_page=10, and --all network sweeps run on a
+   GitHub release probes use /releases/latest, and --all network sweeps run on a
    thread pool while keeping manifest order and a failure summary in the exit code;
 12. the self-test scans profile subdirectories for hard-coded Scoop roots.
 
@@ -315,15 +318,49 @@ class HomepageTests(_BaseCase):
             "https://x.test/a|b",
             "https://x.test/a b",
             "https://x.test/a\nb",
-            "https://x.test/a(b)",
             "ftp://x.test",
             "not-a-url",
             "",
         ):
             with self.subTest(bad=bad), self.assertRaises(L.SmError):
                 L._check_homepage(bad)
-        good = "https://example.com/x?y=1#frag"
-        self.assertEqual(L._check_homepage(good), good)
+        for good in (
+            "https://example.com/x?y=1#frag",
+            "https://en.wikipedia.org/wiki/Foo_(bar)",
+        ):
+            with self.subTest(good=good):
+                self.assertEqual(L._check_homepage(good), good)
+
+    def test_summary_rows_encode_parentheses_in_links_in_every_profile(self) -> None:
+        L.activate("extras-plus")
+        homepage = "https://en.wikipedia.org/wiki/Foo_(bar)"
+        self.assertEqual(
+            L._escape_cell(homepage), "https://en.wikipedia.org/wiki/Foo_%28bar%29"
+        )
+        readme_three_cols = (
+            "# t\n\n{heading}\n\n"
+            "| App | Auto-Update | Note |\n"
+            "| :-- | :-- | :-- |\n"
+            "| [old](https://old.test) | ✓ | |\n"
+        )
+        for profile, heading in (
+            ("extras-plus", "### Tools"),
+            ("extras-cn", "### 工具"),
+            ("main-plus", "## Summary"),
+        ):
+            L.activate(profile)
+            body = readme_three_cols.format(heading=heading)
+            section = heading.split(" ", 1)[1]
+            if profile == "main-plus":
+                values = {"app": L.app_cell("parenapp", homepage)}
+                out, _ = L.insert_summary_row(body, section, values)
+            else:
+                out, _ = L.insert_summary_row(body, section, "parenapp", homepage)
+            with self.subTest(profile=profile):
+                inserted = next(line for line in out.splitlines() if "parenapp" in line)
+                self.assertIn("%28bar%29", inserted)
+                self.assertNotIn("(bar)", inserted)
+                self.assertEqual(len(L._split_row(inserted)), 3)
 
     def test_summary_rows_escape_pipe_in_every_profile(self) -> None:
         readme_three_cols = (
@@ -432,11 +469,21 @@ class CheckverRegexTests(_BaseCase):
             if finding.rule == "E005" and "regex" in finding.message
         ]
 
+    def _e005_messages(self, profile: str, checkver) -> list[str]:
+        L.activate(profile)
+        text = json.dumps(self._manifest(checkver), indent=4) + "\n"
+        return [
+            finding.message
+            for finding in L.lint_manifest_text(text, "app")
+            if finding.rule == "E005"
+        ]
+
     def test_invalid_regex_is_reported_by_lint_in_every_profile(self) -> None:
         for profile in PROFILES:
             for label, checkver in (
                 ("dict", {"url": "https://example.com/dl", "regex": "app-([0-9"}),
                 ("non-str", {"url": "https://example.com/dl", "regex": 123}),
+                ("alias", {"url": "https://example.com/dl", "re": "app-([0-9"}),
                 ("bare", "app-([0-9"),
                 (
                     "github-with-regex",
@@ -458,6 +505,77 @@ class CheckverRegexTests(_BaseCase):
             ):
                 with self.subTest(profile=profile, checkver=checkver):
                     self.assertEqual(self._e005_regex(profile, checkver), [])
+
+    def test_checkver_aliases_pass_lint_in_every_profile(self) -> None:
+        for profile in PROFILES:
+            for checkver in (
+                {"url": "https://example.com/dl", "re": r"v([\d.]+)"},
+                {
+                    "url": "https://example.com/dl",
+                    "jp": "$.version",
+                    "regex": r"v([\d.]+)",
+                },
+            ):
+                with self.subTest(profile=profile, checkver=checkver):
+                    self.assertEqual(self._e005_messages(profile, checkver), [])
+
+    def test_normalize_checkver_prefers_canonical_keys(self) -> None:
+        L.activate("extras-plus")
+        self.assertEqual(
+            dict(L.normalize_checkver({"re": "alias", "regex": "canonical"})),
+            {"regex": "canonical"},
+        )
+        self.assertEqual(
+            list(L.normalize_checkver({"url": "u", "re": "r"}).items()),
+            [("url", "u"), ("regex", "r")],
+        )
+        self.assertEqual(
+            list(L.normalize_checkver({"url": "u", "jp": "$.v"}).items()),
+            [("url", "u"), ("jsonpath", "$.v")],
+        )
+
+    def test_jp_alias_reads_jsonpath_in_every_profile(self) -> None:
+        for profile in PROFILES:
+            L.activate(profile)
+            namespace = L.detect_latest.__globals__
+            with mock.patch.dict(
+                namespace, {"http_get": lambda url: b'{"version": "2.1.0"}'}
+            ):
+                latest, note = L.detect_latest(
+                    {
+                        "checkver": {
+                            "url": "https://e.test/data.json",
+                            "jp": "$.version",
+                        }
+                    }
+                )
+            with self.subTest(profile=profile):
+                self.assertEqual(latest, "2.1.0", note)
+
+    def test_catastrophic_regex_times_out_instead_of_hanging(self) -> None:
+        L.activate("extras-plus")
+        namespace = L._regex_match.__globals__
+        pattern = r"(a+)+$"
+        text = "a" * 40 + "!"
+        with mock.patch.dict(namespace, {"REGEX_TIMEOUT_SECONDS": 0.3}):
+            with self.subTest("direct"):
+                self.assertTrue(issubclass(L.RegexTimeoutError, L.SmError))
+                with self.assertRaises(L.RegexTimeoutError):
+                    L._regex_match(pattern, text)
+            with mock.patch.dict(
+                namespace, {"http_get": lambda url: text.encode("utf-8")}
+            ):
+                latest, note = L.detect_latest(
+                    {
+                        "checkver": {
+                            "url": "https://e.test/dl",
+                            "regex": pattern,
+                        }
+                    }
+                )
+            with self.subTest("detect_latest"):
+                self.assertIsNone(latest)
+                self.assertIn("checkver regex timed out", note)
 
     def test_detect_latest_reports_bad_regex_instead_of_raising(self) -> None:
         for profile in PROFILES:
@@ -511,7 +629,7 @@ class TokenHeaderTests(_BaseCase):
                 "os.environ", {"GITHUB_TOKEN": "tok-123", "GH_TOKEN": ""}
             ):
                 api = L._request_headers(
-                    "https://api.github.com/repos/o/r/releases?per_page=10"
+                    "https://api.github.com/repos/o/r/releases/latest"
                 )
                 other = L._request_headers("https://example.com/app.zip")
             with self.subTest(profile=profile):
@@ -539,14 +657,16 @@ class TokenHeaderTests(_BaseCase):
         self.assertIsNone(cross.get_header("Authorization"))
         self.assertIsNone(downgrade.get_header("Authorization"))
 
-    def test_github_release_probe_requests_ten_per_page(self) -> None:
+    def test_github_release_probe_uses_latest_endpoint(self) -> None:
         for profile in PROFILES:
             L.activate(profile)
             seen: list[str] = []
 
             def fake_get(url: str) -> bytes:
                 seen.append(url)
-                return b"[]"
+                return json.dumps(
+                    {"tag_name": "v2.0.0", "draft": False, "prerelease": False}
+                ).encode("utf-8")
 
             namespace = L.detect_latest.__globals__
             with mock.patch.dict(namespace, {"http_get": fake_get}):
@@ -558,10 +678,37 @@ class TokenHeaderTests(_BaseCase):
                     }
                 )
             with self.subTest(profile=profile):
-                self.assertIsNone(latest)
-                self.assertIn("no usable stable release", note)
+                self.assertEqual(latest, "2.0.0", note)
+                self.assertIn("github releases of o/r", note)
                 self.assertEqual(len(seen), 1)
-                self.assertTrue(seen[0].endswith("?per_page=10"), seen[0])
+                self.assertEqual(
+                    seen[0], "https://api.github.com/repos/o/r/releases/latest"
+                )
+
+    def test_github_release_probe_rejects_unusable_payloads(self) -> None:
+        L.activate("extras-plus")
+        namespace = L.detect_latest.__globals__
+        cases = (
+            ({"tag_name": "v2.0.0", "prerelease": True}, "no usable stable release"),
+            ({"tag_name": "v2.0.0", "draft": True}, "no usable stable release"),
+            ({"tag_name": ""}, "no usable stable release"),
+            ([], "not a release object"),
+        )
+        for payload, expected in cases:
+            raw = json.dumps(payload).encode("utf-8")
+            with (
+                self.subTest(payload=payload),
+                mock.patch.dict(namespace, {"http_get": lambda url, b=raw: b}),
+            ):
+                latest, note = L.detect_latest(
+                    {
+                        "homepage": "https://github.com/o/r",
+                        "url": "https://github.com/o/r/releases/download/v1/a.zip",
+                        "checkver": "github",
+                    }
+                )
+                self.assertIsNone(latest)
+                self.assertIn(expected, note)
 
 
 class UpdateSweepTests(_BaseCase):
