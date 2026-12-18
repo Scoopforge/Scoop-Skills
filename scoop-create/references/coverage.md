@@ -526,7 +526,7 @@ The third consequence is a scope decision rather than a technical one: the
 **596** files that pair `32bit` with another architecture are deliberately not
 covered. The catalog emits `64bit` and `arm64` only, so `url32` / `hash32` do
 not exist here and `32bit` is rejected as an `arch` value. Restoring it means
-one entry each in `ARCH_PARAM` / `ARCH_HASH_PARAM` in `sm_lib.py`, the matching
+one entry each in `ARCH_PARAM` / `ARCH_HASH_PARAM` in `sm_core.py`, the matching
 `--url32` / `--hash32` flags in `scoop_manifest.py`, and the `param_docs` /
 recipe lists in `recipes.jsonc`.
 
@@ -864,7 +864,7 @@ The third consequence is a scope decision rather than a technical one: the
 **596** files that pair `32bit` with another architecture are deliberately not
 covered. The catalog emits `64bit` and `arm64` only, so `url32` / `hash32` do
 not exist here and `32bit` is rejected as an `arch` value. Restoring it means
-one entry each in `ARCH_PARAM` / `ARCH_HASH_PARAM` in `sm_lib.py`, the matching
+one entry each in `ARCH_PARAM` / `ARCH_HASH_PARAM` in `sm_core.py`, the matching
 `--url32` / `--hash32` flags in `scoop_manifest.py`, and the `param_docs` /
 recipe lists in `recipes.jsonc`.
 

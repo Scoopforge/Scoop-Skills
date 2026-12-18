@@ -4,7 +4,7 @@ This document is merged from the three bucket builds of the skill. Read the sect
 
 ## main-plus
 
-`RULES` in `scripts/sm_lib.py` is the source of truth. This document is the
+`RULES` in `scripts/sm_core.py` is the source of truth. This document is the
 readable version, kept in sync by `scripts/sm_selftest.py` -- change both.
 
 Rules follow this repo's CI: `.github/workflows/ci.yml` (Pester +
@@ -142,7 +142,7 @@ python scripts/scoop_manifest.py lint --rules          # print the rule catalog
 
 ## extras-plus
 
-`RULES` in `scripts/sm_lib.py` is the source of truth. This document is the
+`RULES` in `scripts/sm_core.py` is the source of truth. This document is the
 readable version, kept in sync by `scripts/sm_selftest.py` -- change both.
 
 Rules follow this repo's CI: `.github/workflows/ci.yml` (Pester +
@@ -268,7 +268,7 @@ python scripts/scoop_manifest.py lint --rules          # print the rule catalog
 
 ## extras-cn
 
-`RULES` in `scripts/sm_lib.py` is the source of truth. This document is the
+`RULES` in `scripts/sm_core.py` is the source of truth. This document is the
 readable version, kept in sync by `scripts/sm_selftest.py` -- change both.
 
 Rules follow this repo's CI: `.github/workflows/ci.yml` (Pester +
@@ -437,13 +437,13 @@ script already picks.
 
 Three rules behave differently here, all because of facts about this bucket or
 latent bugs in the original. The **titles and severities in the two tables above
-are identical to `RULES` in `sm_lib.py`**, which is what `sm_selftest.py`
+are identical to `RULES` in `sm_core.py`**, which is what `sm_selftest.py`
 enforces; only the *implementation* differs:
 
 | Rule              | Extras-Plus                                                      | Extras-CN                                                 | Why                                                                                        |
 | :---------------- | :--------------------------------------------------------------- | :-------------------------------------------------------- | :----------------------------------------------------------------------------------------- |
 | E005 (jsonpath)   | `url` + `jsonpath` without `regex` is an error                   | accepted                                                  | 34 of the 210 upstream jsonpath blocks omit the regex; `hbuilderx` / `wpsoffice-cn` do too |
-| E005 (aliases)    | `re` / `jp` reported as unknown keys                             | normalised to `regex` / `jsonpath`                        | they are documented Scoop synonyms                                                         |
+| E005 (aliases)    | normalised to `regex` / `jsonpath`                               | normalised to `regex` / `jsonpath`                        | they are documented Scoop synonyms, handled in every profile                               |
 | E010              | `Invoke-Expression` flagged unconditionally                      | flagged only with a remote launcher and no local resolver | `miniforge-cn`'s conda hook is the documented upstream pattern                             |
 | E010 (drive root) | pattern was `C:\\\\`, which compiles to `C:\\` and never matched | pattern is `[A-Za-z]:\\`, so it fires                     | the original was dead code                                                                 |
 | W101              | applies to every description                                     | skipped for CJK text                                      | 57 of 88 descriptions are Chinese                                                          |

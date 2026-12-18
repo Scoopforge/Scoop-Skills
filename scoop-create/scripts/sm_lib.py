@@ -8,9 +8,11 @@ forks. All CLI commands go through this module as ``import sm_lib as L``.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.machinery
 import sys
 import types
+from collections.abc import Generator
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
@@ -24,10 +26,22 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+@contextlib.contextmanager
+def _no_bytecode() -> Generator[None]:
+    """Keep loading skill files from writing __pycache__ into the package."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        yield
+    finally:
+        sys.dont_write_bytecode = saved
+
+
 def _exec_file(module: types.ModuleType, path: Path) -> None:
     """Run one source file into *module*'s namespace, like its own module."""
     loader = importlib.machinery.SourceFileLoader(module.__name__, str(path))
-    loader.exec_module(module)
+    with _no_bytecode():
+        loader.exec_module(module)
 
 
 def _fresh_core() -> types.ModuleType:

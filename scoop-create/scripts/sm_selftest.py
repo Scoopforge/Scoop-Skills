@@ -45,9 +45,10 @@ def _activate(profile: str) -> None:
     fragment = Path(__file__).resolve().parent / "selftest_profiles" / f"{profile}.py"
     if fragment.exists():
         module = sys.modules[__name__]
-        importlib.machinery.SourceFileLoader(
-            module.__name__, str(fragment)
-        ).exec_module(module)
+        with L._no_bytecode():
+            importlib.machinery.SourceFileLoader(
+                module.__name__, str(fragment)
+            ).exec_module(module)
 
 
 def _section(text: str, profile: str) -> str:

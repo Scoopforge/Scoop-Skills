@@ -174,7 +174,7 @@ mislabels what it will fetch after the next Excavator run.
 
 ### Canonical key order
 
-Field order produced by `gen` (`CANONICAL_ORDER` in `sm_lib.py`):
+Field order produced by `gen` (`CANONICAL_ORDER` in `sm_core.py`):
 
 ```text
 ### → version → description → homepage → license → notes → architecture → url
@@ -374,7 +374,7 @@ Key points:
 
 ### Canonical key order
 
-Field order produced by `gen` (`CANONICAL_ORDER` in `sm_lib.py`):
+Field order produced by `gen` (`CANONICAL_ORDER` in `sm_core.py`):
 
 ```text
 ### → version → description → homepage → license → notes → architecture → url
@@ -576,7 +576,7 @@ Key points:
 
 ### Canonical key order
 
-Field order produced by `gen` (`CANONICAL_ORDER` in `sm_lib.py`):
+Field order produced by `gen` (`CANONICAL_ORDER` in `sm_core.py`):
 
 ```text
 ### → version → description → homepage → license → notes → architecture → url

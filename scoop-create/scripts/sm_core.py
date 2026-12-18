@@ -1126,20 +1126,26 @@ def _request_headers(url: str) -> dict[str, str]:
 
 
 class _TokenSafeRedirect(urllib.request.HTTPRedirectHandler):
-    """Strip Authorization when a redirect crosses host or downgrades to http.
+    """Refuse non-http(s) redirect targets and strip Authorization across hosts.
 
     urllib copies request headers onto the redirect target (only content
-    headers are dropped). Without this guard a 30x from api.github.com to a
-    CDN or an attacker-controlled host would forward GITHUB_TOKEN / GH_TOKEN.
+    headers are dropped). Without the header guard a 30x from api.github.com to
+    a CDN or an attacker-controlled host would forward GITHUB_TOKEN / GH_TOKEN.
     A hostname-only check still leaks on https -> http to the same host, so
-    the scheme must be https as well.
+    the scheme must be https as well. Separately, urllib's default redirect
+    handler follows a Location with any scheme, and the opener carries a
+    FileHandler, so a malicious upstream could redirect a checkver or hash
+    request to ``file://`` and make it read a local file. Only http(s) targets
+    are allowed here.
     """
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = urlsplit(newurl)
+        if new.scheme.lower() not in ("http", "https") or not new.netloc:
+            return None
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
         if redirected is not None:
             old = urlsplit(req.full_url)
-            new = urlsplit(newurl)
             if new.hostname != old.hostname or new.scheme != "https":
                 redirected.remove_header("Authorization")
         return redirected

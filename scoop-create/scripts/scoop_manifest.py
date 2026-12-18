@@ -1431,9 +1431,10 @@ def main(argv: list[str] | None = None) -> int:
 _fragment = Path(__file__).resolve().parent / "cli_profiles" / f"{_BUCKET}.py"
 if _fragment.exists():
     _cli_module = sys.modules[__name__]
-    importlib.machinery.SourceFileLoader(
-        _cli_module.__name__, str(_fragment)
-    ).exec_module(_cli_module)
+    with L._no_bytecode():
+        importlib.machinery.SourceFileLoader(
+            _cli_module.__name__, str(_fragment)
+        ).exec_module(_cli_module)
 
 
 if __name__ == "__main__":

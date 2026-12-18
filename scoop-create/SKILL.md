@@ -105,14 +105,16 @@ Baseline and known findings are bucket-specific; see `references/lint-rules.md`.
 
 The profile is injected at runtime: `scripts/sm_core.py` holds the shared library;
 `scripts/profiles/<bucket>.py` holds that bucket's overrides, followed by
-`profiles/<bucket>/rebind.py` and `profiles/catalog_loader.py`, all exec'd into the
-same namespace. Fragments are ordinary Python modules: names supplied by the host
-namespace are declared in an `if TYPE_CHECKING:` import block at the top, so ruff and
-ty lint and type-check the fragment body while `exec` supplies the real values. CLI
-overrides live in `scripts/cli_profiles/<bucket>.py`, self-check overrides in
-`scripts/selftest_profiles/<bucket>.py`. `BUILDERS` and `LINT_RULES` are rebound after
-injection so they point at the active profile's functions;
-`assets/recipes-common.jsonc` plus `assets/recipes-<bucket>.jsonc` form the catalog.
+`profiles/<bucket>/rebind.py` and `profiles/catalog_loader.py`. `sm_lib.activate()`
+loads each file with `importlib.machinery.SourceFileLoader` into one shared module
+registered as `sm_core` for the duration of the call, so fragments are ordinary
+Python modules: they import host names at runtime (`from sm_core import ...`) and
+ruff and ty check those real imports, with only type-only names kept under
+`if TYPE_CHECKING:`. CLI overrides live in `scripts/cli_profiles/<bucket>.py`,
+self-check overrides in `scripts/selftest_profiles/<bucket>.py`. `BUILDERS` and
+`LINT_RULES` are rebound after loading so they point at the active profile's
+functions; `assets/recipes-common.jsonc` plus `assets/recipes-<bucket>.jsonc` form
+the catalog.
 
 ## References
 
@@ -140,6 +142,8 @@ From the repository root, run `python tools/parity_check.py` for the single-pack
 consistency gate.
 
 Adding a recipe: add it to the catalog (common or a bucket overlay), register the
-builder in `sm_lib`, document it in `references/recipes.md`, then run self-check.
-Adding a rule: change `sm_lib` and `references/lint-rules.md` together. Every
-markdown file passes `rumdl check`; finish with `rumdl fmt`.
+builder in `sm_core.py` (or the bucket's profile override), document it in
+`references/recipes.md`, then run self-check.
+Adding a rule: change `sm_core.py` (and the profile override) and
+`references/lint-rules.md` together. Every markdown file passes `rumdl check`;
+finish with `rumdl fmt`.

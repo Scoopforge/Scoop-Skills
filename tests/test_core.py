@@ -69,6 +69,7 @@ def _run_cli(profile: str, *args: str, cwd: Path | None = None):
     cmd = [sys.executable, str(SCRIPT), "--bucket", profile, *args]
     return subprocess.run(
         cmd,
+        check=False,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -252,9 +253,11 @@ class SchemeGuardTests(_BaseCase):
             L.activate(profile)
             for url in bad_urls:
                 for fn in (L.http_get, L.sha256_url):
-                    with self.subTest(profile=profile, url=url, fn=fn.__name__):
-                        with self.assertRaises(L.SmError):
-                            fn(url)
+                    with (
+                        self.subTest(profile=profile, url=url, fn=fn.__name__),
+                        self.assertRaises(L.SmError),
+                    ):
+                        fn(url)
 
     def test_http_and_https_are_accepted_by_the_guard(self) -> None:
         L.activate("extras-plus")
@@ -728,13 +731,27 @@ class TokenHeaderTests(_BaseCase):
         self.assertIsNone(cross.get_header("Authorization"))
         self.assertIsNone(downgrade.get_header("Authorization"))
 
+    def test_redirect_to_non_http_scheme_is_refused(self) -> None:
+        L.activate("extras-plus")
+        handler = L._TokenSafeRedirect()
+        req = urllib.request.Request("https://example.com/app.zip")
+        for target in (
+            "file:///C:/Windows/win.ini",
+            "ftp://example.com/app.zip",
+            "data:text/plain,hello",
+        ):
+            with self.subTest(target=target):
+                self.assertIsNone(
+                    handler.redirect_request(req, None, 302, "Found", {}, target)
+                )
+
     def test_github_release_probe_uses_latest_endpoint(self) -> None:
         for profile in PROFILES:
             L.activate(profile)
             seen: list[str] = []
 
-            def fake_get(url: str) -> bytes:
-                seen.append(url)
+            def fake_get(url: str, _seen: list[str] = seen) -> bytes:
+                _seen.append(url)
                 return json.dumps(
                     {"tag_name": "v2.0.0", "draft": False, "prerelease": False}
                 ).encode("utf-8")

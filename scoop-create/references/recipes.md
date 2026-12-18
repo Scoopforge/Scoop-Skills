@@ -457,7 +457,7 @@ here or upstream has this shape)
 1. Add an entry to the `recipes` array in `assets/recipes.jsonc` with `id` /
    `label` / `when` / `builder` / `required` / `optional` / `refs`, and add the
    new parameters to `param_docs`.
-2. Register a builder of the same name in `BUILDERS` in `scripts/sm_lib.py`.
+2. Register a builder of the same name in `BUILDERS` in `scripts/sm_core.py`.
 3. Add a `## <recipe id>` section to this document.
 4. Run `python scripts/sm_selftest.py` -- it catches four kinds of drift:
    no builder for a recipe, an unreferenced builder, an undocumented required
@@ -831,7 +831,7 @@ host application and must be `git clone`d into the host directory.
 1. Add an entry to the `recipes` array in `assets/recipes.jsonc` with `id` /
    `label` / `when` / `builder` / `required` / `optional` / `refs`, and add the
    new parameters to `param_docs`.
-2. Register a builder of the same name in `BUILDERS` in `scripts/sm_lib.py`.
+2. Register a builder of the same name in `BUILDERS` in `scripts/sm_core.py`.
 3. Add a `## <recipe id>` section to this document.
 4. Run `python scripts/sm_selftest.py` -- it catches four kinds of drift:
    no builder for a recipe, an unreferenced builder, an undocumented required
@@ -1240,7 +1240,7 @@ and it is a hand-written pattern rather than one upstream justified
 1. Add an entry to the `recipes` array in `assets/recipes.jsonc` with `id` /
    `label` / `when` / `builder` / `required` / `optional` / `refs`, and add the
    new parameters to `param_docs`.
-2. Register a builder of the same name in `BUILDERS` in `scripts/sm_lib.py`.
+2. Register a builder of the same name in `BUILDERS` in `scripts/sm_core.py`.
 3. Add a `## <recipe id>` section to this document.
 4. Run `python scripts/sm_selftest.py` -- it catches four kinds of drift:
    no builder for a recipe, an unreferenced builder, an undocumented required
