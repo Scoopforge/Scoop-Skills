@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
+    from typing import cast
+
     from sm_core import (
         ARCH_HASH_PARAM,
         ARCH_ORDER,
@@ -60,7 +62,7 @@ if TYPE_CHECKING:
     )
 
     # Bound by sm_core at activation; the memo holds this fragment's SummaryTable.
-    _parse_summary_memo: OrderedDict[str, list[SummaryTable]]
+    _parse_summary_memo = cast("OrderedDict[str, list[SummaryTable]]", None)
     _recipes_cache: tuple[dict, dict[str, dict]] | None
 
 USER_AGENT = "scoop-main-plus-skill/1.0 (+https://github.com/Scoopforge/Main-Plus)"

@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from typing import cast
+
     from sm_core import (
         BUCKETS_SUBDIR,
         CHECKVER_ORDER,
@@ -32,7 +34,7 @@ if TYPE_CHECKING:
     )
 
     # Bound by sm_core at activation; the memo holds this fragment's SummaryTable.
-    _parse_summary_memo: OrderedDict[str, list[SummaryTable]]
+    _parse_summary_memo = cast("OrderedDict[str, list[SummaryTable]]", None)
 
 USER_AGENT = "scoop-extras-cn-skill/1.0 (+https://github.com/Scoopforge/Extras-CN)"
 

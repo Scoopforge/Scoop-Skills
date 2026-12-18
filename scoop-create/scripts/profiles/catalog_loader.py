@@ -7,10 +7,14 @@ from collections import OrderedDict
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from typing import cast
+
     from sm_core import SmError, _validate_catalog, assets_dir
 
-    ACTIVE_PROFILE: str
+    # Set by sm_lib.activate() before this file is exec'd into the namespace.
+    ACTIVE_PROFILE = cast(str, None)
     _recipes_cache: tuple[dict, dict[str, dict]] | None
+
 
 def _load_recipes_catalog() -> tuple[dict, dict[str, dict]]:
     global _recipes_cache
@@ -19,10 +23,12 @@ def _load_recipes_catalog() -> tuple[dict, dict[str, dict]]:
     common_path = assets_dir() / "recipes-common.jsonc"
     overlay_path = assets_dir() / f"recipes-{ACTIVE_PROFILE}.jsonc"
     try:
-        common = json.loads(common_path.read_text(encoding="utf-8"),
-                            object_pairs_hook=OrderedDict)
-        overlay = json.loads(overlay_path.read_text(encoding="utf-8"),
-                             object_pairs_hook=OrderedDict)
+        common = json.loads(
+            common_path.read_text(encoding="utf-8"), object_pairs_hook=OrderedDict
+        )
+        overlay = json.loads(
+            overlay_path.read_text(encoding="utf-8"), object_pairs_hook=OrderedDict
+        )
     except FileNotFoundError as exc:
         raise SmError(f"recipe catalog missing: {exc.filename}") from exc
     except json.JSONDecodeError as exc:
@@ -34,7 +40,9 @@ def _load_recipes_catalog() -> tuple[dict, dict[str, dict]]:
         merged[key] = value
     recipes = list(common.get("recipes", []))
     for recipe in overlay.get("recipes", []):
-        found = next((i for i, r in enumerate(recipes) if r["id"] == recipe["id"]), None)
+        found = next(
+            (i for i, r in enumerate(recipes) if r["id"] == recipe["id"]), None
+        )
         if found is None:
             recipes.append(recipe)
         else:
@@ -51,7 +59,14 @@ def _load_recipes_catalog() -> tuple[dict, dict[str, dict]]:
         params = {k: params[k] for k in order if k in params}
     merged["param_docs"] = params
     catalog = OrderedDict()
-    for key in ("schema", "default_recipe", "summary_sections", "readme", "param_docs", "recipes"):
+    for key in (
+        "schema",
+        "default_recipe",
+        "summary_sections",
+        "readme",
+        "param_docs",
+        "recipes",
+    ):
         if key in merged:
             catalog[key] = merged[key]
     for key, value in merged.items():
