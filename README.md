@@ -1,33 +1,64 @@
 # scoop-skills
 
-[English](README.en.md) · [设计说明](docs/design.md)
+[中文](README.zh.md)
 
-三个 Scoop bucket 的 Agent Skill：`scoop-main-plus`、`scoop-extras-plus`、`scoop-extras-cn`。它们把「上游发了新包」或「上游发了新版本」变成一条命令。
+Three Scoop bucket Agent Skills: `scoop-main-plus`, `scoop-extras-plus`, `scoop-extras-cn`. They turn "upstream shipped something new" or "upstream shipped a new version" into a single command — and they are what keeps those three buckets tracking upstream automatically.
 
-设计原则、实现取舍、算法细节与流程图收在 [docs/design.md](docs/design.md)，目录表末列可逐个直达对应小节。
+Design principles, implementation trade-offs, algorithms and flowcharts live in the [Design](#design) section below; the last column of the contents table jumps straight to each package's part.
 
-每个 skill 都是一个自包含的包：一份由模型按需加载的 `SKILL.md`，外加 `scripts/`（确定性的代码）、`references/`（长文档，按需读取）和 `assets/`（模板与数据，永不进入上下文）。skill 的 frontmatter 里 `name` 必须等于其目录名，否则不会被加载。
+Pick the right entry point first: **if you only want to install software**, you need nothing from this repository — jump to [Quick start for Scoop users](#quick-start-for-scoop-users). **If you want to help maintain the buckets**, the skill install and usage sections follow.
 
-三个包是刻意做成复制式分叉的：每份都要能单独拷到另一台机器上直接用。代价是漂移，所以仓库带一道闸门 [`tools/parity_check.py`](tools/parity_check.py) 把「记得同步改」变成「不过就不让过」。
+## Quick start for Scoop users
 
-| 层级   | 路径                                  | 可用范围                         |
-| :----- | :------------------------------------ | :------------------------------- |
-| 用户级 | `~/.workbuddy/skills/<name>/`         | 本机所有项目                     |
-| 项目级 | `<project>/.workbuddy/skills/<name>/` | 仅该项目，且随项目一起分享给他人 |
-
-## 安装 skill
-
-最简做法是复制——应用会在每次启动时扫描目录树，因此单纯复制即可生效：
-
-```bash
-cp -r <skill> ~/.workbuddy/skills/<skill>            # 用户级，所有项目可用
-cp -r <skill> <project>/.workbuddy/skills/<skill>    # 项目级，仅该仓库可用
-```
-
-若想只保留一份可编辑的副本，用链接指向它而不是复制：
+This assumes Scoop itself is installed; if not, run `irm get.scoop.sh | iex` in PowerShell. Three commands add the three buckets:
 
 ```powershell
-# Windows：目录 junction 不需要管理员权限
+scoop bucket add main-plus   https://github.com/Scoopforge/Main-Plus
+scoop bucket add extras-plus https://github.com/Scoopforge/Extras-Plus
+scoop bucket add extras-cn   https://github.com/Scoopforge/Extras-CN
+```
+
+Once added they behave like the official buckets — just install:
+
+```powershell
+scoop install <app>    # app names are listed in each bucket's README summary table
+```
+
+Add whichever one fits:
+
+| Bucket          | Positioning                                                                                          | For whom                                                        |
+| :-------------- | :--------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------- |
+| `main-plus`     | A CLI enhancement of the official `main`: almost all `bin`-delivered, strict key order and conventions | Command-line tool users                                           |
+| `extras-plus`   | A desktop-app supplement to the official `extras`: shortcut-led, English README                      | Users whose GUI app is missing from `extras`                    |
+| `extras-cn`     | Chinese-oriented: the summary table carries Chinese display names, plus an open-source-mirror section and a plaintext-mirror table | Chinese-speaking users, and anyone behind a network that needs mirrors |
+
+Most packages carry `checkver` and `autoupdate`, so versions follow upstream through the bucket's Excavator; the bucket repos' README summary tables are the canonical package lists — this README deliberately does not copy counts that would go stale.
+
+- **Want a package a bucket does not have, or found a stale version?** Open an issue in that bucket's repo.
+- **Want to send a PR instead?** Use the skills below to generate or bump the manifest locally — the rule engine lints before any write, so most formatting problems CI would flag are caught before you commit.
+
+## Installing a skill
+
+Each skill is a self-contained package: a `SKILL.md` that the model loads on demand, plus `scripts/` (deterministic code), `references/` (long specs, read only when needed) and `assets/` (templates and data that never enter context). A skill's `name` in its frontmatter must equal its directory name, or it will not load.
+
+The three packages are deliberate copy-paste forks, so each one can be carried to another machine on its own. The cost is drift, which is why the repository ships a gate, [`tools/parity_check.py`](tools/parity_check.py), that turns "the engineer remembered to propagate" into "the gate refused".
+
+| Level   | Path                                  | Availability                                                   |
+| :------ | :------------------------------------ | :------------------------------------------------------------- |
+| User    | `~/.workbuddy/skills/<name>/`         | Every project on this machine                                  |
+| Project | `<project>/.workbuddy/skills/<name>/` | That project only, and shared with anyone who gets the project |
+
+The simplest install is a copy — the app scans the directory tree on each launch, so a plain copy works with no further steps:
+
+```bash
+cp -r <skill> ~/.workbuddy/skills/<skill>            # user level, all projects
+cp -r <skill> <project>/.workbuddy/skills/<skill>    # project level, that repo only
+```
+
+To keep one editable copy instead, link to it rather than copying:
+
+```powershell
+# Windows: a directory junction needs no administrator rights
 New-Item -ItemType Junction -Path "$env:USERPROFILE\.workbuddy\skills\<skill>" -Target "<repo>\<skill>"
 ```
 
@@ -36,69 +67,210 @@ New-Item -ItemType Junction -Path "$env:USERPROFILE\.workbuddy\skills\<skill>" -
 ln -s "<repo>/<skill>" ~/.workbuddy/skills/<skill>
 ```
 
-## 调用 skill
+## Using a skill
 
-这些 skill 都不需要显式命令来触发，是拿你的措辞去匹配 `description` 及其触发词，从而决定加载哪一个。由此推出两件事：**用 skill 已经列出的词汇来表述需求**，是让它被加载的关键；而当一句话可能落在多个 skill 上时，**直接点名**才是强制指定它的手段。
+None of these skills needs an explicit command to fire. None declares `disable-model-invocation`, so the app loads one by matching your wording against the `description` and its trigger words. Two things follow from that: phrasing the request in the vocabulary the skill already lists is what makes it load, and naming the skill outright is the way to force it when a request could plausibly match more than one.
 
-下面的例子都用各 skill 自己的触发词，同时给出它将要构造的调用形式。
+The examples below use each skill's own trigger words, together with the invocation each will build.
 
 ### scoop-main-plus
 
-触发词：*scoop manifest、generate / update / lint manifest、checkver、autoupdate、hash、version bump、Excavator、main-plus、scoop-main-plus。*
+Triggers: *scoop manifest, generate / update / lint manifest, checkver, autoupdate, hash, version bump, Excavator, main-plus, scoop-main-plus.*
 
 ```text
-给 main-plus 加上新版 ripgrep 的 manifest。
+Add a manifest for the new ripgrep release to main-plus.
 ```
 
 ```text
-把 main-plus 里所有包都升一遍版本并重算 hash。
+Bump every package in main-plus and recompute the hashes.
 ```
 
 ```text
-检查一下 main-plus bucket。
+Lint the main-plus bucket.
 ```
 
-底层对应的是 `gen --name <app> --recipe <recipe>`、`upd --all --checkver --apply --rehash` 和 `lint`；不传 `--repo` 时 bucket 从 `$Scoop` 解析。
+Under the hood those become `gen --name <app> --recipe <recipe>`, `upd --all --checkver --apply --rehash`, and `lint`, with the bucket resolved from `$Scoop` when you do not pass `--repo`.
 
 ### scoop-extras-plus
 
-触发词：与 main-plus 同一组，把 *main-plus* 换成 *scoop-extras-plus*。
+Triggers: the same set as main-plus, with *scoop-extras-plus* in place of *main-plus*.
 
 ```text
-给新版 IsoBuster 加一个 manifest。
+Add a manifest for the new IsoBuster release.
 ```
 
 ```text
-extras-plus 里哪些包的版本和 URL 已经对不上了？
+Which packages in extras-plus have a version that no longer matches their URL?
 ```
 
 ```text
-把我刚加的那几个包同步进 README 总结表。
+Sync the README summary table for the packages I just added.
 ```
 
-第二条是 lint 规则能直接回答的只读问题（`W104`），比跑一次版本升格审计更省事。
+The second is a read-only question the lint rules answer directly (`W104`), which is a cheaper way to audit than running a bump.
 
 ### scoop-extras-cn
 
-触发词：与上面同一组，再加 *extras-cn* 与 *scoop-extras-cn*，以及中文形式 *生成 / 更新 / 检查 manifest。*
+Triggers: the same set plus *extras-cn* and *scoop-extras-cn*; the generate, update and lint manifest commands are also matched in Chinese.
 
 ```text
-给 extras-cn 加一个新包，中文名是「飞书」。
+Add a new package to extras-cn and put its Chinese display name in the README.
 ```
 
 ```text
-检查一下 extras-cn 的 README 总结表，哪些包没列进去？
+Check extras-cn's README summary table — which packages are missing from it?
 ```
 
 ```text
-把 extras-cn 里所有包检查一遍，并把格式问题修掉。
+Lint every package in extras-cn and fix the formatting problems.
 ```
 
-第一条会用到这个 bucket 独有的四列 README 与 `中文名称` 单元格；第二条会命中 `W105`，它的提示会报出实际找到的拼写，这正是让"展示名与 manifest 名不一致"这类问题无需手工翻 README 就能定位的原因。
+The first exercises the four-column README and the Chinese display-name column that this bucket alone has; the second reaches `W105`, whose hint names the exact spelling it found, which is what makes the display-name-versus-manifest-name mismatch diagnosable without reading the README by hand.
 
-## 维护这三个 skill
+## Design
 
-每个包都能离线自检，且完全离线、不碰网络：
+The three skills are siblings on one architecture: a recipe catalog, a shared library, a three-command CLI, a self-check, and a rule engine that validates the result before it is written.
+
+They differ only where their target repositories force them to. The extras builds are the same skill ported to two buckets with different README conventions and different dominant package shapes; `scoop-extras-cn` additionally documents its divergence from `scoop-extras-plus` in the divergence section of its own `references/lint-rules.md` and at the top of its `references/coverage.md`.
+
+|                 | `scoop-main-plus`          | `scoop-extras-plus`          | `scoop-extras-cn`          |
+| :-------------- | :------------------------- | :--------------------------- | :------------------------- |
+| Target bucket   | `$Scoop/buckets/main-plus` | `$Scoop/buckets/extras-plus` | `$Scoop/buckets/extras-cn` |
+| Recipes         | 18                         | 16                           | 16                         |
+| Lint rules      | 25                         | 23                           | 23                         |
+| README language | English                    | English                      | Chinese                    |
+
+**Common shape of each.** All three expose the same three trigger commands:
+
+| Command    | Alias   | Job                                                             |
+| :--------- | :------ | :-------------------------------------------------------------- |
+| `generate` | `gen`   | Build a manifest from a recipe and fill it in                   |
+| `update`   | `upd`   | Edit fields, bump the version, recompute hashes, probe upstream |
+| `lint`     | `check` | Run the rule catalog and repair formatting                      |
+
+Everything runs offline except `--checkver`, `--fetch-hash` and `--rehash`. Python standard library only, and the repo's Python target is 3.14; the scripts use no version-gated syntax, so an older 3.x still parses them. The scripts derive the package root themselves and run from any working directory. One pipeline sits behind all three commands:
+
+```mermaid
+flowchart TD
+    S["Resolve the bucket root: --repo, else a walk up from the cwd, else $Scoop/buckets/name"] --> G
+    G["Upstream shipped a new package"] --> GEN["generate, alias gen"]
+    U["Upstream shipped a new version"] --> UPD["update, alias upd"]
+    A["Audit what is already there"] --> LIN["lint, alias check"]
+    GEN --> RC["Recipe catalog, assets/recipes.jsonc"]
+    RC --> RE["Rule engine, 23 rules; 25 in main-plus"]
+    UPD --> RE
+    LIN --> RE
+    RE --> D{"Error-level findings"}
+    D -->|yes| X["The write is blocked, force overrides"]
+    D -->|no| W["Write bucket/app.json plus the README summary row"]
+```
+
+### Shared guarantees
+
+- **The bucket root is resolved at run time**, never baked in. The expansion order is `--repo <path>`, then a walk up from the current directory, then the bucket's own installed copy under `$Scoop`. No file in any package stores an expanded Scoop path, and the self-check fails if a literal reappears.
+- **The rule engine runs before the write.** Error-level findings block it; `--force` overrides. `--dry-run` previews, `--print-json` dumps the result.
+- **Existing key order is preserved.** `update` only slots *new* fields into their canonical position; a full reorder needs an explicit `--reorder`.
+- **Hashes are never invented.** Either `--fetch-hash` streams the download and computes it, `--hash-from-file` uses a package already on disk, or the run prints the hint to follow up with `bin/checkhashes.ps1`.
+- **The README is controlled.** Syncing touches only the summary tables it recognises and leaves every other column byte-identical. A missing section skips the sync with an explanation rather than mangling the file.
+- **Line endings are CRLF repo-wide.** `.editorconfig` sets `end_of_line = crlf` for `[*]`, and `.gitattributes` makes the working tree match. A full `lint` walks the tree and reports every text file that is not CRLF (`W112`); that pass is read-only, and `--fix-format` rewrites only the two things the skill owns, `bucket/*.json` and `README.md`.
+- **32bit is not supported.** `arch` accepts `64bit` and `arm64` only, so `url32` / `hash32` are neither accepted nor emitted.
+
+The write target is always `<repo>/bucket/<app>.json` plus the README row; `bin/`, `scripts/` and `.github/` belong to Scoop and to each repo's CI and are never written to — the `W112` pass reads them, reports them, and leaves them alone.
+
+### scoop-main-plus design
+
+Manifests for the **Main-Plus** bucket, which is bin-first: 39 of its 40 packages install through `bin` and it declares no `shortcuts` at all. A shortcut is the exception and signals that the package is not really a CLI tool. The bucket resolves to `$Scoop/buckets/main-plus` from any working directory when no `--repo` is given.
+
+`generate` settles six questions up front — upstream, what ships, version, what goes on PATH, whether a shortcut is genuinely wanted, and the implementation language for the README — and asks rather than guesses. This bucket emits canonical key order, uses `--flat-url` to collapse a single-architecture `architecture` block, and documents the population evidence behind each of its 18 recipes in `references/coverage.md`.
+
+`generate` asks before it builds, and the hash has three sanctioned sources:
+
+```mermaid
+flowchart TD
+    A["generate: upstream shipped a new package"] --> Q["Settle six questions by asking, never guessing"]
+    Q --> Q1["Upstream, what ships, version"]
+    Q1 --> Q2["What goes on PATH, whether a shortcut is really wanted, README language"]
+    Q2 --> R["List the recipes, cross-checked against references/recipes.md"]
+    R --> AR["arch takes 64bit and arm64 only, or flat-url to collapse the single-architecture block"]
+    AR --> HS{"Where does the hash come from"}
+    HS -->|fetch-hash| B["Build, write bucket/app.json, sync the README row"]
+    HS -->|hash-from-file| B
+    HS -->|neither given| HINT["The command prints the bin/checkhashes.ps1 hint"]
+    HINT --> B
+    B --> L["lint the app to confirm"]
+```
+
+### scoop-extras-plus design
+
+Manifests for the **Extras-Plus** bucket (56 manifests, English-facing). Sixteen recipes; the README carries one `## ⭐️ Summary` table across five `###` sections with the three columns `App / Auto-Update ? / Note`.
+
+`lint` aims at a baseline of **0 error-level findings** anywhere in the bucket, but the package self-check does not treat that as a hard assertion: the external bucket can acquire error-level findings from any upstream commit, so the self-check still prints the details, records only a warning, and reserves failure for issues the package itself can fix. `lint` prints live counts rather than a frozen number, because the bucket grows with every autoupdate commit. `SKILL.md` lists the real issues found so far, each tagged with the rule that caught it — a version pinned in the URL that no longer matches `version`, an `md5:` hash prefix Scoop does not accept, and a few README spellings that drifted from the manifest name.
+
+Most questions about this bucket are answered by `lint` alone:
+
+```mermaid
+flowchart TD
+    A["A question about extras-plus"] --> Q{"What is being asked"}
+    Q -->|which packages have drifted| L["lint, read-only, W104 answers it without a bump"]
+    Q -->|add a package| G["gen, 16 recipes, the README row goes into the one Summary table"]
+    Q -->|bump a version| U["upd, checkver, apply, rehash"]
+    L --> R["Rule engine, 23 rules"]
+    G --> R
+    U --> R
+    R --> C["Report; the baseline is zero errors, so counts print live"]
+```
+
+### scoop-extras-cn design
+
+Manifests for the **Extras-CN** bucket (88 manifests, Chinese-facing). Same recipe catalog, same builders, same canonical key order as the Extras-Plus build; the differences are the ones this bucket actually forces, and the divergence section of `references/lint-rules.md` tabulates all of them; the flags and invocations live in `references/cli.md`.
+
+What makes this one distinct:
+
+- **Bilingual descriptions.** 57 of 88 manifests use Chinese, so rules that enforce English phrasing stand down for any string containing CJK — and the trailing-period check with them, since a Chinese sentence legitimately ends with a full-width full stop.
+- **A four-column README** (a Chinese display-name column before `App`) with CJK cells padded to display width, split across a cross-platform group, a Windows-only group and an open-source-mirror group, plus a two-column plain-text mirror table.
+- **A rule that was dead code elsewhere.** The README check was gated on the literal English heading `## ⭐️ Summary`, which this repo spells with a Chinese heading, so it never fired. Re-gated on "the README has summary tables", it surfaced 35 findings that split cleanly into 17 stable-convention entries and 18 genuine README gaps — a good illustration of why a check nobody can pass is worse than no check.
+
+Two upstream rule fixes were carried into this build because they are latent bugs rather than repo-specific choices: the `jsonpath` / `xpath` regex requirement, and a recursive-delete pattern that was over-escaped and could never match.
+
+The README path is where this build differs most:
+
+```mermaid
+flowchart TD
+    A["Add or sync a package in extras-cn"] --> B{"Is the description Chinese"}
+    B -->|yes, 57 of 88 are| C["English-phrasing rules stand down, the trailing-period check with them"]
+    B -->|no| D["The English rules apply as written"]
+    C --> E["Sync the README summary row"]
+    D --> E
+    E --> F["Four columns, Chinese display name before App, CJK cells padded by display width"]
+    F --> G{"Does the spelling match the manifest name"}
+    G -->|no| H["W105 fires and names the spelling it found"]
+    G -->|yes| I["Row written, every other column byte-identical"]
+```
+
+## The fork-parity gate
+
+The gate exists because the packages are deliberate copy-paste forks: the price is a fix landing in one fork while the other two silently miss it, with every self-check still green. `tools/parity_check.py` never imports the skill code and never touches the network or `$Scoop` — pure filesystem, hashing and regex — so it is deterministic and runs offline. Five layers:
+
+| Layer          | What it compares                                     | What a failure means                                          |
+| :------------- | :--------------------------------------------------- | :------------------------------------------------------------ |
+| symbol-present | markers every fork must keep (caching, `--profile`)  | a fork dropped one; this layer pins propagation               |
+| value-parity   | rule ids, the `$Scoop` lookup, key signatures        | unrecorded drift fails; recorded warns; retired once unified  |
+| doc-parity     | the `SKILL.md` skeleton plus the `references/` index | a section in one copy, missed in the others                   |
+| core-parity    | byte-identical bodies in `sm_lib.py`                 | a change in one fork, missed in the other two                 |
+| inventory      | both READMEs index each package                      | a package dropped from the index; the only layer that sees it |
+
+The exit code follows the skills' own contract: `0` means parity holds (warnings for recorded divergences are still green), `1` means drift. Run `python tools/parity_check.py` from the repository root; the last line counts failures, recorded divergences and notes.
+
+## Working on the three skills
+
+The three commands also run without any agent: all the deterministic logic lives in `scripts/scoop_manifest.py`, standard library only, executable from any directory. The bucket root resolves in this order: `--repo`, then walking up from the cwd, then `$Scoop/buckets/<name>`:
+
+```bash
+python scoop-main-plus/scripts/scoop_manifest.py lint
+python scoop-extras-cn/scripts/scoop_manifest.py upd --all --checkver --apply --rehash
+```
+
+Each package validates itself offline, with no network access:
 
 ```bash
 python scoop-main-plus/scripts/sm_selftest.py
@@ -106,20 +278,20 @@ python scoop-extras-plus/scripts/sm_selftest.py
 python scoop-extras-cn/scripts/sm_selftest.py
 ```
 
-三包的同源脚本、lint 规则集与文档骨架由闸门核对，在仓库根执行：
+The gate compares the shared scripts, the lint rule sets and the documentation skeleton across the three forks (see [The fork-parity gate](#the-fork-parity-gate)); run it from the repository root:
 
 ```bash
-python tools/parity_check.py     # 0 = 一致，1 = 有漂移
+python tools/parity_check.py     # 0 = parity holds, 1 = drift
 ```
 
-**绝不要给 Scoop 系 skill 添加 `.json` 数据文件。** bucket CI 会把仓库里每个*变更过的* `.json` 都拿去按 Scoop 的 manifest schema 校验——而且是全仓库范围的，因为变更文件列表忽略了它的路径过滤。skill 里一个非 manifest 的 `.json` 就会让 CI 变红。这就是配方目录以 `assets/recipes.jsonc` 交付的原因：`.jsonc` 后缀是刻意的规避，而其内容保持严格 JSON，不使用注释。
+**Never add a `.json` data file to a Scoop skill.** The bucket CI validates every *changed* `.json` in the repository against Scoop's manifest schema — repo-wide, because the changed-file listing ignores its path filter. A non-manifest `.json` inside a skill turns CI red. That is why the recipe catalog ships as `assets/recipes.jsonc`: the `.jsonc` name is a deliberate dodge, and its content stays strict JSON rather than using comments.
 
-**绝不要把机器本地绝对路径写进 skill。** 包会被复制和移植，硬编码路径在复制的那一刻就变错。引用 skill 自身用 `<this skill dir>` 占位符，引用家目录用 `~`，工具与环境位置一律运行时解析；任何文件里都不该出现展开后的 Scoop 路径，自检会为此兜底。
+**Never write a machine-local absolute path into a skill.** Packages get copied and ported, and a hard-coded path becomes wrong the moment it is copied. Refer to the skill itself with the `<this skill dir>` placeholder and to the home directory with `~`, resolve tool and environment locations at run time, and keep any expanded Scoop path out of every file — the self-check fails if one reappears.
 
-## 目录
+## Contents
 
-| Skill                                     | 一句话                         | 设计                                     |
-| :---------------------------------------- | :----------------------------- | :--------------------------------------- |
-| [`scoop-main-plus`](#scoop-main-plus)     | Main-Plus bucket 的 manifest   | [设计](docs/design.md#scoop-main-plus)   |
-| [`scoop-extras-plus`](#scoop-extras-plus) | Extras-Plus bucket 的 manifest | [设计](docs/design.md#scoop-extras-plus) |
-| [`scoop-extras-cn`](#scoop-extras-cn)     | Extras-CN bucket 的 manifest   | [设计](docs/design.md#scoop-extras-cn)   |
+| Skill                                     | One line                             | Design                                                    |
+| :---------------------------------------- | :----------------------------------- | :-------------------------------------------------------- |
+| [`scoop-main-plus`](#scoop-main-plus)     | Manifests for the Main-Plus bucket   | [Design](#scoop-main-plus-design)                         |
+| [`scoop-extras-plus`](#scoop-extras-plus) | Manifests for the Extras-Plus bucket | [Design](#scoop-extras-plus-design)                       |
+| [`scoop-extras-cn`](#scoop-extras-cn)     | Manifests for the Extras-CN bucket   | [Design](#scoop-extras-cn-design)                         |

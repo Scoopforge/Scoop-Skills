@@ -522,14 +522,12 @@ def _package_dirs() -> list[str]:
 # name -> patterns that must all appear in that file for the package to count as indexed
 _INVENTORY_DOCS = {
     "README.md": ("### {name}", "[`{name}`](#{name})"),
-    "README.en.md": ("### {name}", "[`{name}`](#{name})"),
-    "docs/design.md": ("### {name}",),
-    "docs/design.en.md": ("### {name}",),
+    "README.zh.md": ("### {name}", "[`{name}`](#{name})"),
 }
 
 
 def check_inventory_parity() -> tuple[list[str], list[str]]:
-    """Every package on disk must be indexed by both READMEs and both design docs.
+    """Every package on disk must be indexed by both READMEs.
 
     The tiers above only compare the scoop forks against each other, so a package
     missing from the human-facing index stays green: the article-scrape ->
@@ -553,7 +551,7 @@ def check_inventory_parity() -> tuple[list[str], list[str]]:
         else:
             info.append(f"[inventory] {rel} indexes all {len(names)} packages")
     link_re = re.compile(r"\[`([a-z0-9][a-z0-9-]*)`\]\(#[a-z0-9-]+\)")
-    for rel in ("README.md", "README.en.md"):
+    for rel in ("README.md", "README.zh.md"):
         anchored = set(link_re.findall(_read(rel)))
         failures.extend(
             f"[inventory] {rel} links to `{name}`: no such package"
