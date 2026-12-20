@@ -16,7 +16,40 @@ from collections.abc import Generator
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
-PROFILES = ("main-plus", "extras-plus", "extras-cn")
+# The three maintained bucket profiles and the nine portable buckets shipped in
+# Scoop's buckets.json. All official buckets share one profile: they differ in
+# content, not in manifest shape or README handling. The official nonportable
+# bucket (administrator-rights manifests) lives in the sibling scoop-create-np.
+OFFICIAL_BUCKETS = (
+    "main",
+    "extras",
+    "versions",
+    "nirsoft",
+    "sysinternals",
+    "php",
+    "nerd-fonts",
+    "java",
+    "games",
+)
+OFFICIAL_PROFILE = "official"
+BUCKET_PROFILES = dict.fromkeys(OFFICIAL_BUCKETS, OFFICIAL_PROFILE)
+PROFILES = (
+    "main-plus",
+    "extras-plus",
+    "extras-cn",
+    OFFICIAL_PROFILE,
+    *OFFICIAL_BUCKETS,
+)
+
+
+def canonical_profile(profile: str) -> str:
+    """Return the profile whose files implement *profile* (an official bucket alias)."""
+    return BUCKET_PROFILES.get(profile, profile)
+
+
+def bucket_choices() -> str:
+    """Comma-separated bucket names for error messages and --help."""
+    return ", ".join(PROFILES)
 
 
 def __getattr__(name: str):
@@ -55,10 +88,9 @@ def _fresh_core() -> types.ModuleType:
 
 def activate(profile: str) -> None:
     """Replace this module's definitions with the requested profile's library."""
-    if profile not in PROFILES:
-        raise ValueError(
-            f"unknown profile {profile!r}; choose from {', '.join(PROFILES)}"
-        )
+    if profile not in PROFILES and profile != OFFICIAL_PROFILE:
+        raise ValueError(f"unknown profile {profile!r}; choose from {bucket_choices()}")
+    key = canonical_profile(profile)
     core = _fresh_core()
     namespace = core.__dict__
     # Fragments import core globals by name (`from sm_core import ...`) while
@@ -67,12 +99,13 @@ def activate(profile: str) -> None:
     saved = sys.modules.get("sm_core")
     sys.modules["sm_core"] = core
     try:
-        fragment = _HERE / "profiles" / f"{profile}.py"
+        fragment = _HERE / "profiles" / f"{key}.py"
         if fragment.exists():
             _exec_file(core, fragment)
         # Rebind tables that captured function objects at core execution time.
-        _exec_file(core, _HERE / "profiles" / profile / "rebind.py")
-        namespace["ACTIVE_PROFILE"] = profile
+        _exec_file(core, _HERE / "profiles" / key / "rebind.py")
+        namespace["ACTIVE_PROFILE"] = key
+        namespace["ACTIVE_BUCKET"] = profile
         _exec_file(core, _HERE / "profiles" / "catalog_loader.py")
     finally:
         if saved is None:

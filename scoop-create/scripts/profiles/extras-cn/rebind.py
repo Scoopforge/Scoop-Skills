@@ -3,7 +3,6 @@ from collections import OrderedDict
 from sm_core import (
     _b_api_jsonpath,
     _b_github_asset_jsonpath,
-    _b_github_exe_installer,
     _b_github_git_clone,
     _b_github_innosetup,
     _b_github_msi,
@@ -44,7 +43,6 @@ BUILDERS = {
     "github_portable_zip": _b_github_portable_zip,
     "github_nsis_7z": _b_github_nsis_7z,
     "github_innosetup": _b_github_innosetup,
-    "github_exe_installer": _b_github_exe_installer,
     "github_single_exe": _b_github_single_exe,
     "webpage_regex": _b_webpage_regex,
     "api_jsonpath": _b_api_jsonpath,

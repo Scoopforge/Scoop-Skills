@@ -1,0 +1,7 @@
+{
+  "param_docs": {
+    "arch": "Architecture set: 32bit, 64bit, arm64, or a + joined combination; defaults to 64bit",
+    "url32": "32bit direct download URL (required when arch includes 32bit)",
+    "hash32": "sha256 for url32, same prefix rule as hash64"
+  }
+}

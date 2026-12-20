@@ -1,8 +1,8 @@
 """Shared core of the Scoop manifest forge.
 
-Generated from the three scoop-* forks: definitions that are byte-identical
-in all three live here once. sm_lib.activate() executes this module and the
-active profile's fragments in one shared module namespace, so overrides
+Definitions that are common to the custom bucket profiles and the shared
+official-bucket profile live here once. sm_lib.activate() executes this module
+and the active profile's fragments in one shared module namespace, so overrides
 replace these definitions before the namespace is exposed to callers.
 """
 
@@ -30,6 +30,7 @@ USER_AGENT = "scoop-extras-plus/1.0 (+https://github.com/Scoopforge/Extras-Plus)
 # Set per activation by sm_lib.activate() before the fragments run; declared
 # here so catalog_loader.py can import it with the other core globals.
 ACTIVE_PROFILE: str = ""
+ACTIVE_BUCKET: str = ""  # requested bucket name; official buckets alias to "official"
 
 
 class SmError(Exception):
@@ -128,6 +129,8 @@ CANONICAL_ORDER = [
     "license",
     "notes",
     "architecture",
+    "url32",
+    "hash32",
     "url",
     "hash",
     "pre_install",
@@ -152,7 +155,7 @@ CANONICAL_ORDER = [
 ]
 
 
-ARCH_ORDER = ["64bit", "arm64"]
+ARCH_ORDER = ["32bit", "64bit", "arm64"]
 
 
 ARCH_MEMBER_ORDER = [
@@ -192,10 +195,10 @@ CHECKVER_ALIASES = {"re": "regex", "jp": "jsonpath"}
 AUTOUPDATE_ORDER = ["architecture", "url", "hash", "extract_dir", "bin", "shortcuts"]
 
 
-ARCH_PARAM = {"64bit": "url64", "arm64": "url_arm64"}
+ARCH_PARAM = {"32bit": "url32", "64bit": "url64", "arm64": "url_arm64"}
 
 
-ARCH_HASH_PARAM = {"64bit": "hash64", "arm64": "hash_arm64"}
+ARCH_HASH_PARAM = {"32bit": "hash32", "64bit": "hash64", "arm64": "hash_arm64"}
 
 
 CHECKVER_SELFCONTAINED = ("github", "sourceforge")
@@ -762,34 +765,6 @@ def _b_github_innosetup(spec: dict) -> OrderedDict:
     return _finish(manifest, urls, spec)
 
 
-def _b_github_exe_installer(spec: dict) -> OrderedDict:
-    manifest = _base(spec)
-    urls = OrderedDict([("64bit", spec["url64"])])
-    hashes = OrderedDict([("64bit", _pick(spec, "hash64", "hash") or None)])
-    _place_urls(manifest, urls, hashes)
-    if spec.get("pre_install"):
-        manifest["pre_install"] = spec["pre_install"]
-    if spec.get("installer_file"):
-        block = OrderedDict([("file", spec["installer_file"])])
-        if spec.get("installer_args"):
-            block["args"] = spec["installer_args"]
-        manifest["installer"] = block
-    elif spec.get("installer_script"):
-        manifest["installer"] = OrderedDict([("script", spec["installer_script"])])
-    else:
-        raise SmError(
-            "github-exe-installer needs installer_script, "
-            "or installer_file (plus installer_args)"
-        )
-    _apply_bin(manifest, spec)
-    _apply_shortcut(manifest, spec)
-    if spec.get("uninstaller_script"):
-        manifest["uninstaller"] = OrderedDict([("script", spec["uninstaller_script"])])
-    if spec.get("post_install"):
-        manifest["post_install"] = spec["post_install"]
-    return _finish(manifest, urls, spec)
-
-
 def _b_github_single_exe(spec: dict) -> OrderedDict:
     manifest = _base(spec)
     urls = OrderedDict([("64bit", spec["url64"])])
@@ -900,33 +875,16 @@ def _msi_on_disk_name(spec: dict, default: str) -> str:
 
 
 def _b_github_msi(spec: dict) -> OrderedDict:
-    mode = str(spec.get("msi_mode") or "extract").lower()
-    if mode not in ("extract", "install"):
-        raise SmError(f"msi_mode must be 'extract' or 'install', got '{mode}'")
+    """Unpack an .msi into $dir with Expand-MsiArchive (portable, no admin rights)."""
     manifest = _base(spec)
     urls = OrderedDict([("64bit", spec["url64"])])
     hashes = OrderedDict([("64bit", _pick(spec, "hash64", "hash") or None)])
     _place_urls(manifest, urls, hashes)
-    name = _msi_on_disk_name(spec, "dl.msi_" if mode == "extract" else "setup.msi_")
-    if mode == "extract":
-        manifest["pre_install"] = [
-            f'Expand-MsiArchive "$dir\\{name}" "$dir" | Out-Null',
-            f'Remove-Item "$dir\\{name}"',
-        ]
-    else:
-        admin = 'if (!(is_admin)) { error "$app requires admin rights to $cmd"; break }'
-        flags = ", ".join(
-            f"'{flag}'" for flag in (spec.get("msi_args") or ["/qn", "/norestart"])
-        )
-        target = f'"`"$dir\\{name}`""'
-        manifest["pre_install"] = [
-            admin,
-            f"Start-Process msiexec -ArgumentList @('/i', {target}, {flags}) -Wait -Verb RunAs",
-        ]
-        manifest["pre_uninstall"] = [
-            admin,
-            f"Start-Process msiexec -ArgumentList @('/x', {target}, {flags}) -Wait -Verb RunAs",
-        ]
+    name = _msi_on_disk_name(spec, "dl.msi_")
+    manifest["pre_install"] = [
+        f'Expand-MsiArchive "$dir\\{name}" "$dir" | Out-Null',
+        f'Remove-Item "$dir\\{name}"',
+    ]
     _apply_bin(manifest, spec)
     _apply_shortcut(manifest, spec)
     return _finish(manifest, urls, spec)
@@ -993,7 +951,6 @@ BUILDERS = {
     "github_portable_zip": _b_github_portable_zip,
     "github_nsis_7z": _b_github_nsis_7z,
     "github_innosetup": _b_github_innosetup,
-    "github_exe_installer": _b_github_exe_installer,
     "github_single_exe": _b_github_single_exe,
     "webpage_regex": _b_webpage_regex,
     "api_jsonpath": _b_api_jsonpath,

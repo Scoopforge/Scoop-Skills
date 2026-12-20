@@ -1,6 +1,13 @@
 # Coverage survey
 
-This document is merged from the three bucket builds of the skill. Read the section for the bucket you are working on; shared mechanics are repeated per section so each bucket stays self-contained.
+This document is merged from the three custom bucket builds of the skill. The
+nine portable official buckets share the `official` profile, which additionally
+supports 32bit; the survey below records the scope of the original custom
+catalog. The administrator-rights features (the `nonportable` bucket,
+`github-exe-installer` and the MSI `install` mode) live in the sibling skill
+`scoop-create-np`; rows naming them are kept here as upstream survey context.
+Read the section for the bucket you are working on; shared mechanics are
+repeated per section so each bucket stays self-contained.
 
 ## main-plus
 
@@ -192,12 +199,12 @@ Two consequences for the builders:
   convention, which is why `github-cli-archive`, `toolchain-env` and
   `github-single-exe` set `arch_block` by default and `--flat-url` exists to
   override it. The other recipes keep the historical collapsed form.
-- **32bit is surveyed but not supported.** It still appears on 528 upstream
-  files, so the distribution above has to account for it -- but this skill
-  refuses the value: `arch_list` rejects `32bit` outright and there is no
-  `--url32` / `--hash32` to feed it. arm64 is the only second architecture
-  worth modelling, at 414 files (360 in Extras), and it is never the only
-  architecture in practice.
+- **32bit is surveyed but not supported by the three custom profiles.** It still
+  appears on 528 upstream files, so the distribution above has to account for it
+  -- but their `arch_list` rejects `32bit` and they have no `--url32` / `--hash32`.
+  The `official` profile does support it. arm64 is the only second architecture
+  worth modelling in the custom catalog, at 414 files (360 in Extras), and it is
+  never the only architecture in practice.
 
 ### Download shapes
 
@@ -523,12 +530,11 @@ arm64-only), so arm64 support is an option on each recipe rather than a
 first-class branch in the decision tree.
 
 The third consequence is a scope decision rather than a technical one: the
-**596** files that pair `32bit` with another architecture are deliberately not
-covered. The catalog emits `64bit` and `arm64` only, so `url32` / `hash32` do
-not exist here and `32bit` is rejected as an `arch` value. Restoring it means
-one entry each in `ARCH_PARAM` / `ARCH_HASH_PARAM` in `sm_core.py`, the matching
-`--url32` / `--hash32` flags in `scoop_manifest.py`, and the `param_docs` /
-recipe lists in `recipes.jsonc`.
+**596** files that pair `32bit` with another architecture are not covered by the
+three custom catalogs. The `official` profile does cover them: `ARCH_PARAM` /
+`ARCH_HASH_PARAM` in `sm_core.py` include `32bit`, `scoop_manifest.py` has
+`--url32` / `--hash32`, and `assets/recipes-official.jsonc` documents the
+parameters. The custom catalogs still emit `64bit` and `arm64` only.
 
 ### Download shapes
 
@@ -641,8 +647,9 @@ Known gaps, in rough order of how likely they are to bite:
   tuned for them.
 - **32bit architecture.** The **596** upstream files that pair `32bit` with
   another architecture are out of scope (the "Architecture combinations" section). An existing `32bit` +
-  `64bit` manifest still lints and updates cleanly — `gen` simply cannot build a
-  new one, since `32bit` is not an accepted `arch` value.
+  `64bit` manifest still lints and updates cleanly — the custom profiles cannot
+  build a new one, but the `official` profile accepts `arch 32bit+64bit` with
+  `--url32` / `--hash32`.
 - **The single `_comment` file.** Not a documented key; `##` is. The linter does
   not currently flag it.
 - **The `checkver` shapes in the bottom rows of the "checkver shapes" section.** Around a dozen
@@ -861,12 +868,11 @@ arm64-only), so arm64 support is an option on each recipe rather than a
 first-class branch in the decision tree.
 
 The third consequence is a scope decision rather than a technical one: the
-**596** files that pair `32bit` with another architecture are deliberately not
-covered. The catalog emits `64bit` and `arm64` only, so `url32` / `hash32` do
-not exist here and `32bit` is rejected as an `arch` value. Restoring it means
-one entry each in `ARCH_PARAM` / `ARCH_HASH_PARAM` in `sm_core.py`, the matching
-`--url32` / `--hash32` flags in `scoop_manifest.py`, and the `param_docs` /
-recipe lists in `recipes.jsonc`.
+**596** files that pair `32bit` with another architecture are not covered by the
+three custom catalogs. The `official` profile does cover them: `ARCH_PARAM` /
+`ARCH_HASH_PARAM` in `sm_core.py` include `32bit`, `scoop_manifest.py` has
+`--url32` / `--hash32`, and `assets/recipes-official.jsonc` documents the
+parameters. The custom catalogs still emit `64bit` and `arm64` only.
 
 ### Download shapes
 
@@ -980,8 +986,9 @@ Known gaps, in rough order of how likely they are to bite:
   tuned for them.
 - **32bit architecture.** The **596** upstream files that pair `32bit` with
   another architecture are out of scope (the "Architecture combinations" section). An existing `32bit` +
-  `64bit` manifest still lints and updates cleanly — `gen` simply cannot build a
-  new one, since `32bit` is not an accepted `arch` value.
+  `64bit` manifest still lints and updates cleanly — the custom profiles cannot
+  build a new one, but the `official` profile accepts `arch 32bit+64bit` with
+  `--url32` / `--hash32`.
 - **The single `_comment` file.** Not a documented key; `##` is. The linter does
   not currently flag it.
 - **The `checkver` shapes in the bottom rows of the "checkver shapes" section.** Around a dozen

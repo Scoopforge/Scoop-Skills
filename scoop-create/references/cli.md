@@ -1,6 +1,6 @@
 # CLI reference
 
-This document is merged from the three bucket builds of the skill. Read the section for the bucket you are working on; shared mechanics are repeated per section so each bucket stays self-contained.
+This document is merged from the bucket builds of the skill. Read the section for the profile you are working on; shared mechanics are repeated per section so each profile stays self-contained. The ten official buckets share the `official` section below.
 
 ## extras-cn
 
@@ -111,3 +111,24 @@ Exit code: error-level findings give 1; warnings alone give 0, or 1 with
 - Manifest fields, checkver forms, canonical key order:
   `references/manifest-fields.md`
 - Lint rules and their fixes: `references/lint-rules.md`
+
+## official
+
+`--bucket` accepts `main`, `extras`, `versions`, `nirsoft`, `sysinternals`, `php`,
+`nerd-fonts`, `java`, `games` (or the generic `official`). All nine portable
+names activate the same 23-rule, 15-recipe profile with 32bit support. The
+official `nonportable` bucket is not served here; use `scoop-create-np`.
+
+`gen` adds `--url32`, `--hash32`, `--hash32-from-file` and accepts `32bit` in
+`--arch` (e.g. `--arch 32bit+64bit`). `upd --url32` writes the 32bit URL into
+`architecture.32bit`; `--rehash` refills a top-level `hash32` as well. The other
+flags and exit codes are the same as in the extras-cn section above. The
+administrator-rights flags -- `--msi-mode`, `--msi-arg`, `--installer-file` and
+`--installer-arg` -- do not exist in this package; `scoop-create-np` provides
+admin-elevating MSI and installer recipes.
+
+```bash
+python scripts/scoop_manifest.py --bucket main gen --name myapp --recipe github-portable-zip \
+  --version 1.2.3 --desc "My app" --homepage https://example.com --license MIT \
+  --arch 32bit+64bit --url32 <url32> --url64 <url64> --hash32 <sha> --hash64 <sha>
+```

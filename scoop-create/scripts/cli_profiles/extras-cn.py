@@ -426,34 +426,11 @@ def build_parser() -> argparse.ArgumentParser:
     gen.add_argument("--suggest")
     gen.add_argument("--depends")
     gen.add_argument("--installer-script", dest="installer_script")
-    gen.add_argument(
-        "--installer-file",
-        dest="installer_file",
-        help="run a file that came with the package instead of a script",
-    )
-    gen.add_argument(
-        "--installer-arg",
-        dest="installer_arg",
-        action="append",
-        help="argument for --installer-file, repeatable",
-    )
     gen.add_argument("--uninstaller-script", dest="uninstaller_script")
     gen.add_argument("--post-install", dest="post_install")
     gen.add_argument("--pre-install", dest="pre_install")
     gen.add_argument("--pre-uninstall", dest="pre_uninstall")
     gen.add_argument("--post-uninstall", dest="post_uninstall")
-    gen.add_argument(
-        "--msi-mode",
-        dest="msi_mode",
-        choices=["extract", "install"],
-        help="how to handle an .msi: unpack it (default) or run msiexec as admin",
-    )
-    gen.add_argument(
-        "--msi-arg",
-        dest="msi_arg",
-        action="append",
-        help="extra msiexec flag for --msi-mode install, repeatable",
-    )
     gen.add_argument("--psmodule-name", dest="psmodule_name")
     gen.add_argument("--psmodule-path", dest="psmodule_path")
     gen.add_argument(

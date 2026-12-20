@@ -1,6 +1,6 @@
 """Unified Scoop manifest skill self-check (offline).
 
-python scripts/sm_selftest.py                    # all three profiles
+python scripts/sm_selftest.py                    # all four profiles
 python scripts/sm_selftest.py --bucket extras-cn # one profile
 python scripts/sm_selftest.py --verbose           # print every detail
 """
@@ -42,7 +42,8 @@ def _activate(profile: str) -> None:
     """Activate a bucket profile and inject its self-check overrides."""
     globals().update(_BASE_GLOBALS)
     L.activate(profile)
-    fragment = Path(__file__).resolve().parent / "selftest_profiles" / f"{profile}.py"
+    key = L.canonical_profile(profile)
+    fragment = Path(__file__).resolve().parent / "selftest_profiles" / f"{key}.py"
     if fragment.exists():
         module = sys.modules[__name__]
         with L._no_bytecode():
@@ -142,6 +143,10 @@ def check_unified_docs(check: Checker, profile: str) -> None:
     )
 
 
+def check_profile(check: Checker, profile: str) -> None:
+    """Hook for profile-specific offline assertions (overridden by fragments)."""
+
+
 DUMMY = {
     "name": "selftest-app",
     "version": "9.9.9",
@@ -149,9 +154,11 @@ DUMMY = {
     "homepage": "https://example.com",
     "license": "MIT",
     "url": "https://example.com/app-9.9.9.zip",
+    "url32": "https://example.com/app-9.9.9-32.zip",
     "url64": "https://example.com/app-9.9.9-x64.zip",
     "url_arm64": "https://example.com/app-9.9.9-arm64.zip",
     "hash": "0" * 64,
+    "hash32": "2" * 64,
     "hash64": "0" * 64,
     "hash_arm64": "1" * 64,
     "repo_url": "https://github.com/example/app",
@@ -170,8 +177,6 @@ DUMMY = {
     "extract_dir": "app-9.9.9",
     "extract_to": "app",
     "nsis_payload": "app-64.7z",
-    "msi_mode": "extract",
-    "msi_args": ["/qn"],
     "psmodule_name": "SelftestModule",
     "psmodule_path": "lib",
     "extra_urls": ["https://example.com/helper.ps1"],
@@ -514,17 +519,20 @@ def main() -> int:
     parser.add_argument(
         "--bucket",
         default="all",
-        help="main-plus, extras-plus, extras-cn or all (default: all)",
+        help=f"{L.bucket_choices()} or all (default: all)",
     )
     parser.add_argument("--repo", help="bucket repo root override")
     args = parser.parse_args()
 
     if args.bucket == "all":
-        profiles = list(L.PROFILES)
+        # Ten official bucket names share one implementation; check it once.
+        profiles = list(dict.fromkeys(L.canonical_profile(p) for p in L.PROFILES))
     elif args.bucket in L.PROFILES:
-        profiles = [args.bucket]
+        profiles = [L.canonical_profile(args.bucket)]
     else:
-        raise SystemExit(f"error: unknown bucket {args.bucket!r}")
+        raise SystemExit(
+            f"error: unknown bucket {args.bucket!r}; choose from {L.bucket_choices()}"
+        )
 
     failures = 0
     for profile in profiles:
@@ -536,6 +544,7 @@ def main() -> int:
         check_recipes(check)
         check_paths(check)
         check_render(check)
+        check_profile(check, profile)
         if profile == "extras-cn":
             check_readme_parser(check)
 

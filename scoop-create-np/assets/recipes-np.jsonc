@@ -1,0 +1,100 @@
+{
+  "default_recipe": "github-exe-installer",
+  "summary_sections": [],
+  "param_docs": {
+    "arch": "Architecture set: 32bit, 64bit, arm64, or a + joined combination; defaults to 64bit",
+    "url32": "32bit direct download URL (required when arch includes 32bit)",
+    "hash32": "sha256 for url32, same prefix rule as hash64",
+    "msi_mode": "How to handle an .msi download: install (default here; run msiexec with is_admin + RunAs, the nonportable path) or extract (Expand-MsiArchive into $dir, portable)",
+    "installer_script": "Script that installs the package; nonportable manifests normally guard it with is_admin and re-launch elevated with Start-Process ... -Verb RunAs",
+    "uninstaller_script": "Script that removes an installed package; pair it with an is_admin / RunAs guard when the uninstaller needs administrator rights",
+    "pre_uninstall": "Script run before uninstall (e.g. msiexec /x for msi_mode=install)",
+    "section": "README summary table section; the Nonportable README has no summary table, so the row is skipped"
+  },
+  "recipes": [
+    {
+      "id": "github-exe-installer",
+      "label": "GitHub Release · custom installer script",
+      "when": "The installer genuinely has to run (writes registry keys / installs drivers / files must be moved after installing into $dir); neither InnoSetup nor 7z extraction applies. Nonportable manifests guard it with is_admin and re-launch with Start-Process -Verb RunAs.",
+      "builder": "github_exe_installer",
+      "defaults": {},
+      "required": [
+        "version",
+        "desc",
+        "homepage",
+        "license",
+        "url64"
+      ],
+      "optional": [
+        "comment",
+        "repo_url",
+        "hash64",
+        "installer_script",
+        "installer_file",
+        "installer_args",
+        "pre_install",
+        "uninstaller_script",
+        "post_install",
+        "pre_uninstall",
+        "post_uninstall",
+        "shortcut_exe",
+        "shortcut_name",
+        "shortcut_entries",
+        "bin_exe",
+        "bin_alias",
+        "bin_entries",
+        "persist",
+        "notes"
+      ],
+      "refs": [
+        "vibe",
+        "cap",
+        "open-design",
+        "buzz",
+        "linkandroid",
+        "voov-meeting",
+        "watt-toolkit",
+        "veracrypt"
+      ]
+    },
+    {
+      "id": "github-msi",
+      "label": "GitHub Release · .msi installer (msiexec install or unpack)",
+      "when": "The download is an .msi for a nonportable app: name it with a #/*.msi_ fragment so Scoop does not unpack it, then hand it to msiexec with msi_mode=install (is_admin guard + RunAs). msi_mode=extract still works when the payload can be unpacked into $dir.",
+      "builder": "github_msi",
+      "defaults": {
+        "arch": "64bit",
+        "msi_mode": "install"
+      },
+      "required": [
+        "version",
+        "desc",
+        "homepage",
+        "license",
+        "url64"
+      ],
+      "optional": [
+        "comment",
+        "repo_url",
+        "hash64",
+        "msi_mode",
+        "msi_args",
+        "shortcut_exe",
+        "shortcut_name",
+        "shortcut_entries",
+        "bin_exe",
+        "bin_alias",
+        "bin_entries",
+        "persist",
+        "suggest",
+        "notes"
+      ],
+      "refs": [
+        "libreoffice",
+        "gtk-sharp",
+        "msxml4",
+        "openvpn"
+      ]
+    }
+  ]
+}

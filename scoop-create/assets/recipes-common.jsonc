@@ -24,8 +24,6 @@
     "extract_dir": "Directory name inside the archive. Always $PLUGINSDIR for electron-builder output. When it embeds the version, autoupdate.extract_dir is templated automatically",
     "extract_to": "Target subdirectory to extract into. Use the same value as extract_dir when paired",
     "nsis_payload": "Name of the inner 7z inside an electron-builder NSIS installer; defaults to app-64.7z (app-arm64.7z on arm64)",
-    "msi_mode": "How to handle an .msi download: extract (unpack into $dir with Expand-MsiArchive, portable) or install (run msiexec, needs admin). Defaults to extract",
-    "msi_args": "Extra msiexec flags used by msi_mode=install; defaults to /qn and /norestart",
     "shortcut_exe": "Executable the shortcut points to, relative to $dir, using backslashes (e.g. bin\\App.exe)",
     "shortcut_name": "Display name in the Start menu",
     "shortcut_entries": "Verbatim shortcuts array, for several entries or a submenu path. Overrides shortcut_exe",
@@ -40,13 +38,11 @@
     "env_add_path": "Directory appended to PATH on install, relative to $dir",
     "env_set": "Object of environment variables written on install",
     "installer_script": "Custom install script (PowerShell snippet array or single string), runs inside $dir",
-    "installer_file": "Run a file that came with the package instead of a script (e.g. a bundled setup exe)",
-    "installer_args": "Argument array handed to installer_file",
     "uninstaller_script": "Custom uninstall script",
     "post_install": "Post-install cleanup script",
     "pre_install": "Pre-install preparation script",
     "innosetup": "Set true to declare an InnoSetup payload so Scoop unpacks it natively instead of running a custom installer script",
-    "pre_uninstall": "Script run before uninstall (e.g. msiexec /x for msi_mode=install)",
+    "pre_uninstall": "Script run before uninstall",
     "post_uninstall": "Script run after uninstall (e.g. removing a leftover %APPDATA% directory)",
     "checkver_github": "GitHub repository URL for the checkver github key. Never an api.github.com URL: Scoop appends /releases/latest itself",
     "checkver_url": "Web page / API endpoint used to detect the version. Optional: without it Scoop scrapes the homepage, and a regex on its own collapses to the bare-string checkver shorthand",
@@ -198,51 +194,6 @@
       ]
     },
     {
-      "id": "github-exe-installer",
-      "label": "GitHub Release · custom installer script",
-      "when": "The installer genuinely has to run (writes registry keys / installs drivers / files must be moved after installing into $dir); neither InnoSetup nor 7z extraction applies.",
-      "builder": "github_exe_installer",
-      "defaults": {},
-      "required": [
-        "version",
-        "desc",
-        "homepage",
-        "license",
-        "url64"
-      ],
-      "optional": [
-        "comment",
-        "repo_url",
-        "hash64",
-        "installer_script",
-        "installer_file",
-        "installer_args",
-        "pre_install",
-        "uninstaller_script",
-        "post_install",
-        "pre_uninstall",
-        "post_uninstall",
-        "shortcut_exe",
-        "shortcut_name",
-        "shortcut_entries",
-        "bin_exe",
-        "bin_alias",
-        "bin_entries",
-        "persist",
-        "notes"
-      ],
-      "refs": [
-        "vibe",
-        "cap",
-        "open-design",
-        "buzz",
-        "linkandroid",
-        "voov-meeting",
-        "watt-toolkit",
-        "veracrypt"
-      ]
-    },
-    {
       "id": "github-single-exe",
       "label": "GitHub Release · single portable exe",
       "when": "The release is one bare .exe, usable as-is with no extraction.",
@@ -354,8 +305,6 @@
         "au_hash_regex",
         "extract_dir",
         "installer_script",
-        "installer_file",
-        "installer_args",
         "uninstaller_script",
         "shortcut_exe",
         "shortcut_name",
@@ -464,11 +413,10 @@
     {
       "id": "github-msi",
       "label": "GitHub Release · .msi installer",
-      "when": "The download is an .msi. Rename it with a #/*.msi_ fragment so Scoop does not unpack it, then either Expand-MsiArchive it into $dir (portable) or hand it to msiexec (needs admin).",
+      "when": "The download is an .msi. Rename it with a #/*.msi_ fragment so Scoop does not unpack it, then expand it into $dir with Expand-MsiArchive.",
       "builder": "github_msi",
       "defaults": {
-        "arch": "64bit",
-        "msi_mode": "extract"
+        "arch": "64bit"
       },
       "required": [
         "version",
@@ -481,8 +429,6 @@
         "comment",
         "repo_url",
         "hash64",
-        "msi_mode",
-        "msi_args",
         "shortcut_exe",
         "shortcut_name",
         "shortcut_entries",

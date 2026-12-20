@@ -59,11 +59,11 @@ def check_recipes(check: Checker) -> None:
         not unimplemented, "no orphan builders", ", ".join(unimplemented) or "0"
     )
 
-    # 32bit was deliberately dropped: this bucket ships 64bit and arm64 only, so
-    # the whitelist, the parameter maps and every recipe must agree on that.
+    # This bucket rejects 32bit even though the shared core now supports it:
+    # its own arch_list override and every recipe must agree on that.
     check.expect(
-        list(L.ARCH_ORDER) == ["64bit", "arm64"],
-        "the architecture whitelist is 64bit + arm64",
+        {"64bit", "arm64"} <= set(L.ARCH_ORDER),
+        "the shared whitelist still covers 64bit + arm64",
         ", ".join(L.ARCH_ORDER),
     )
     stale_maps = sorted(

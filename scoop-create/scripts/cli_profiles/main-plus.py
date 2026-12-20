@@ -116,15 +116,11 @@ def _collect_specs(args: argparse.Namespace, catalog: dict) -> list[dict]:
         "suggest": args.suggest,
         "depends": args.depends,
         "installer_script": args.installer_script,
-        "installer_file": args.installer_file,
-        "installer_args": args.installer_arg,
         "uninstaller_script": args.uninstaller_script,
         "post_install": args.post_install,
         "pre_install": args.pre_install,
         "pre_uninstall": args.pre_uninstall,
         "post_uninstall": args.post_uninstall,
-        "msi_mode": args.msi_mode,
-        "msi_args": args.msi_arg,
         "psmodule_name": args.psmodule_name,
         "psmodule_path": args.psmodule_path,
         "extra_urls": args.extra_url,
@@ -520,34 +516,11 @@ def build_parser() -> argparse.ArgumentParser:
     gen.add_argument("--suggest")
     gen.add_argument("--depends")
     gen.add_argument("--installer-script", dest="installer_script")
-    gen.add_argument(
-        "--installer-file",
-        dest="installer_file",
-        help="run a file that came with the package instead of a script",
-    )
-    gen.add_argument(
-        "--installer-arg",
-        dest="installer_arg",
-        action="append",
-        help="argument for --installer-file, repeatable",
-    )
     gen.add_argument("--uninstaller-script", dest="uninstaller_script")
     gen.add_argument("--post-install", dest="post_install")
     gen.add_argument("--pre-install", dest="pre_install")
     gen.add_argument("--pre-uninstall", dest="pre_uninstall")
     gen.add_argument("--post-uninstall", dest="post_uninstall")
-    gen.add_argument(
-        "--msi-mode",
-        dest="msi_mode",
-        choices=["extract", "install"],
-        help="how to handle an .msi: unpack it (default) or run msiexec as admin",
-    )
-    gen.add_argument(
-        "--msi-arg",
-        dest="msi_arg",
-        action="append",
-        help="extra msiexec flag for --msi-mode install, repeatable",
-    )
     gen.add_argument("--psmodule-name", dest="psmodule_name")
     gen.add_argument("--psmodule-path", dest="psmodule_path")
     gen.add_argument(

@@ -1,6 +1,6 @@
 # Manifest fields
 
-This document is merged from the three bucket builds of the skill. Read the section for the bucket you are working on; shared mechanics are repeated per section so each bucket stays self-contained.
+This document is merged from the three custom bucket builds of the skill, plus the shared `official` profile. Read the section for the profile you are working on; shared mechanics are repeated per section so each profile stays self-contained.
 
 ## main-plus
 
@@ -177,7 +177,7 @@ mislabels what it will fetch after the next Excavator run.
 Field order produced by `gen` (`CANONICAL_ORDER` in `sm_core.py`):
 
 ```text
-### → version → description → homepage → license → notes → architecture → url
+### → version → description → homepage → license → notes → architecture → url32 → hash32 → url
 → hash → pre_install → installer → innosetup → extract_dir → extract_to
 → post_install → psmodule → bin → shortcuts → persist → env_set → env_add_path
 → suggest → depends → uninstaller → pre_uninstall → post_uninstall
@@ -188,7 +188,7 @@ Nested levels have their own order:
 
 | Parent                      | Order                                                                                                                                          |
 | :-------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------- |
-| `architecture`              | `64bit` → `arm64`                                                                                                                              |
+| `architecture`              | `32bit` → `64bit` → `arm64`                                                                                                                   |
 | `architecture.<arch>`       | `url`, `hash`, `pre_install`, `installer`, `innosetup`, `extract_dir`, `extract_to`, `post_install`, `psmodule`, `bin`, `shortcuts`, `persist` |
 | `checkver`                  | `github`, `url`, `sourceforge`, `script`, `jsonpath`, `xpath`, `regex`, `replace`, `reverse`, `useragent`                                      |
 | `autoupdate`                | `architecture`, `url`, `hash`, `extract_dir`, `bin`, `shortcuts`                                                                               |
@@ -377,7 +377,7 @@ Key points:
 Field order produced by `gen` (`CANONICAL_ORDER` in `sm_core.py`):
 
 ```text
-### → version → description → homepage → license → notes → architecture → url
+### → version → description → homepage → license → notes → architecture → url32 → hash32 → url
 → hash → pre_install → installer → innosetup → extract_dir → extract_to
 → post_install → psmodule → bin → shortcuts → persist → env_set → env_add_path
 → suggest → depends → uninstaller → pre_uninstall → post_uninstall
@@ -388,17 +388,17 @@ Nested levels have their own order:
 
 | Parent                      | Order                                                                                                                                          |
 | :-------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------- |
-| `architecture`              | `64bit` → `arm64`                                                                                                                              |
+| `architecture`              | `32bit` → `64bit` → `arm64`                                                                                                                   |
 | `architecture.<arch>`       | `url`, `hash`, `pre_install`, `installer`, `innosetup`, `extract_dir`, `extract_to`, `post_install`, `psmodule`, `bin`, `shortcuts`, `persist` |
 | `checkver`                  | `github`, `url`, `sourceforge`, `script`, `jsonpath`, `xpath`, `regex`, `replace`, `reverse`, `useragent`                                      |
 | `autoupdate`                | `architecture`, `url`, `hash`, `extract_dir`, `bin`, `shortcuts`                                                                               |
 | `installer` / `uninstaller` | `script`, `args`                                                                                                                               |
 | `hash`                      | `url`, `regex`, `jsonpath`                                                                                                                     |
 
-Only `64bit` and `arm64` are recognised. `arch` takes one of them, or the two
-joined with `+`; anything else is rejected with the list of valid values.
-**32bit is out of scope by decision**, so `url32` / `hash32` are neither
-accepted nor generated, and `32bit` is not a valid `arch` value.
+`arch` takes `64bit`, `arm64`, or a `+` joined combination. In the official
+bucket profile it also accepts `32bit`, with `url32` / `hash32` generated and
+rewritten by `update`; in the three custom profiles 32bit is out of scope by
+decision and is rejected with the list of valid values.
 
 `update` **does not rewrite the whole file** (avoiding huge diffs): existing
 fields keep their position and only new fields are inserted in the order
@@ -579,7 +579,7 @@ Key points:
 Field order produced by `gen` (`CANONICAL_ORDER` in `sm_core.py`):
 
 ```text
-### → version → description → homepage → license → notes → architecture → url
+### → version → description → homepage → license → notes → architecture → url32 → hash32 → url
 → hash → pre_install → installer → innosetup → extract_dir → extract_to
 → post_install → psmodule → bin → shortcuts → persist → env_set → env_add_path
 → suggest → depends → uninstaller → pre_uninstall → post_uninstall
@@ -590,17 +590,17 @@ Nested levels have their own order:
 
 | Parent                      | Order                                                                                                                                          |
 | :-------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------- |
-| `architecture`              | `64bit` → `arm64`                                                                                                                              |
+| `architecture`              | `32bit` → `64bit` → `arm64`                                                                                                                   |
 | `architecture.<arch>`       | `url`, `hash`, `pre_install`, `installer`, `innosetup`, `extract_dir`, `extract_to`, `post_install`, `psmodule`, `bin`, `shortcuts`, `persist` |
 | `checkver`                  | `github`, `url`, `sourceforge`, `script`, `jsonpath`, `xpath`, `regex`, `replace`, `reverse`, `useragent`                                      |
 | `autoupdate`                | `architecture`, `url`, `hash`, `extract_dir`, `bin`, `shortcuts`                                                                               |
 | `installer` / `uninstaller` | `script`, `args`                                                                                                                               |
 | `hash`                      | `url`, `regex`, `jsonpath`                                                                                                                     |
 
-Only `64bit` and `arm64` are recognised. `arch` takes one of them, or the two
-joined with `+`; anything else is rejected with the list of valid values.
-**32bit is out of scope by decision**, so `url32` / `hash32` are neither
-accepted nor generated, and `32bit` is not a valid `arch` value.
+`arch` takes `64bit`, `arm64`, or a `+` joined combination. In the official
+bucket profile it also accepts `32bit`, with `url32` / `hash32` generated and
+rewritten by `update`; in the three custom profiles 32bit is out of scope by
+decision and is rejected with the list of valid values.
 
 `update` **does not rewrite the whole file** (avoiding huge diffs): existing
 fields keep their position and only new fields are inserted in the order

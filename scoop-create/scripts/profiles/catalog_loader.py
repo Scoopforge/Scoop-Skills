@@ -20,6 +20,7 @@ PROFILE_CATALOGS = {
     "main-plus": "recipes-main-plus.jsonc",
     "extras-plus": "recipes-extras-plus.jsonc",
     "extras-cn": "recipes-extras-cn.jsonc",
+    "official": "recipes-official.jsonc",
 }
 
 

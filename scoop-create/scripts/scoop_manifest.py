@@ -1,12 +1,14 @@
-"""Scoop bucket manifest forge: generate / update / lint across three buckets.
+"""Scoop bucket manifest forge: generate / update / lint across Scoop buckets.
 
     python scripts/scoop_manifest.py --bucket main-plus lint
     python scripts/scoop_manifest.py --bucket extras-cn gen --name myapp ...
     python scripts/scoop_manifest.py --bucket extras-plus upd --all --checkver --apply
+    python scripts/scoop_manifest.py --bucket main lint
 
 Bucket choice is explicit via --bucket, or inferred from --repo, the cwd and
-$Scoop (in that order). Ambiguity is refused rather than guessed. All three
-subcommands accept short aliases: gen, upd, check.
+$Scoop (in that order). Ambiguity is refused rather than guessed. All ten
+official buckets share the `official` profile; all subcommands accept short
+aliases: gen, upd, check.
 """
 
 from __future__ import annotations
@@ -43,7 +45,7 @@ def _resolve_bucket(argv: list[str]) -> str:
             if arg == "--bucket":
                 if i + 1 >= len(args):
                     raise SystemExit(
-                        "error: --bucket needs main-plus|extras-plus|extras-cn"
+                        f"error: --bucket needs one of {L.bucket_choices()}"
                     )
                 bucket = args[i + 1]
                 del args[i : i + 2]
@@ -52,7 +54,9 @@ def _resolve_bucket(argv: list[str]) -> str:
                 del args[i]
             sys.argv = [argv[0], *args]
             if bucket not in L.PROFILES:
-                raise SystemExit(f"error: unknown bucket {bucket!r}")
+                raise SystemExit(
+                    f"error: unknown bucket {bucket!r}; choose from {L.bucket_choices()}"
+                )
             return bucket
     for i, arg in enumerate(args):
         candidate = None
@@ -77,6 +81,11 @@ def _resolve_bucket(argv: list[str]) -> str:
                 )
             except OSError:
                 break
+            # Official bucket READMEs normally link their own repository; prefer
+            # that signal before loose name matching ("main" appears in many docs).
+            for bucket in L.OFFICIAL_BUCKETS:
+                if re.search(rf"scoopinstaller/{bucket}\b", head, re.IGNORECASE):
+                    return bucket
             for bucket in L.PROFILES:
                 if bucket in head or bucket.replace("-", " ") in head:
                     return bucket
@@ -91,8 +100,7 @@ def _resolve_bucket(argv: list[str]) -> str:
     if len(present) == 1:
         return present[0]
     raise SystemExit(
-        "error: cannot determine target bucket; pass --bucket "
-        "<main-plus|extras-plus|extras-cn>"
+        f"error: cannot determine target bucket; pass --bucket <{L.bucket_choices()}>"
     )
 
 
@@ -256,12 +264,14 @@ def _collect_specs(args: argparse.Namespace, catalog: dict) -> list[dict]:
         "homepage": args.homepage,
         "license": args.license,
         "comment": args.comment,
-        "url": args.url,
-        "url64": args.url64,
-        "url_arm64": args.url_arm64,
-        "hash": args.hash_value,
-        "hash64": args.hash64,
-        "hash_arm64": args.hash_arm64,
+        "url": getattr(args, "url", None),
+        "url32": getattr(args, "url32", None),
+        "url64": getattr(args, "url64", None),
+        "url_arm64": getattr(args, "url_arm64", None),
+        "hash": getattr(args, "hash_value", None),
+        "hash32": getattr(args, "hash32", None),
+        "hash64": getattr(args, "hash64", None),
+        "hash_arm64": getattr(args, "hash_arm64", None),
         "repo_url": args.repo_url,
         "arch": args.arch,
         "extract_dir": args.extract_dir,
@@ -286,15 +296,11 @@ def _collect_specs(args: argparse.Namespace, catalog: dict) -> list[dict]:
         "suggest": args.suggest,
         "depends": args.depends,
         "installer_script": args.installer_script,
-        "installer_file": args.installer_file,
-        "installer_args": args.installer_arg,
         "uninstaller_script": args.uninstaller_script,
         "post_install": args.post_install,
         "pre_install": args.pre_install,
         "pre_uninstall": args.pre_uninstall,
         "post_uninstall": args.post_uninstall,
-        "msi_mode": args.msi_mode,
-        "msi_args": args.msi_arg,
         "psmodule_name": args.psmodule_name,
         "psmodule_path": args.psmodule_path,
         "extra_urls": args.extra_url,
@@ -324,10 +330,14 @@ def _collect_specs(args: argparse.Namespace, catalog: dict) -> list[dict]:
 
 
 def _resolve_hash(spec: dict, args: argparse.Namespace, name: str) -> int:
-    """Fill hash into spec from --hash / --hash-from-file / --hash-arm64-from-file / --fetch-hash.
+    """Fill hash into spec from --hash / --hash32-from-file / --hash-from-file / --hash-arm64-from-file / --fetch-hash.
 
     Returns how many tagged URLs failed to download.
     """
+    hash_32_from_file = getattr(args, "hash32_from_file", None)
+    if hash_32_from_file:
+        spec["hash32"] = L.sha256_file(Path(hash_32_from_file))
+        print(f"  hash32 (from {Path(hash_32_from_file).name}): {spec['hash32']}")
     hash_arm64_from_file = getattr(args, "hash_arm64_from_file", None)
     if hash_arm64_from_file:
         spec["hash_arm64"] = L.sha256_file(Path(hash_arm64_from_file))
@@ -338,6 +348,11 @@ def _resolve_hash(spec: dict, args: argparse.Namespace, name: str) -> int:
     if args.hash_from_file:
         digest = L.sha256_file(Path(args.hash_from_file))
         spec["hash64"] = digest
+        if spec.get("url32") and not spec.get("hash32"):
+            print(
+                f"  [WARN] {name}: 32bit hash 未填：--hash-from-file 只提供一个 "
+                "digest，请用 --hash32-from-file 单独提供"
+            )
         if spec.get("url_arm64") and not spec.get("hash_arm64"):
             print(
                 f"  [WARN] {name}: arm64 hash 未填：--hash-from-file 只提供一个 "
@@ -348,6 +363,8 @@ def _resolve_hash(spec: dict, args: argparse.Namespace, name: str) -> int:
     if not args.fetch_hash:
         return 0
     targets = []
+    if spec.get("url32") and not spec.get("hash32"):
+        targets.append(("hash32", spec["url32"]))
     if spec.get("url64"):
         targets.append(("hash64", spec["url64"]))
     if spec.get("url_arm64") and not spec.get("hash_arm64"):
@@ -550,7 +567,7 @@ def _parse_value(raw: str):
         return raw
 
 
-_URL_KEYS = frozenset({"url", "url64", "url_arm64"})
+_URL_KEYS = frozenset({"url", "url32", "url64", "url_arm64"})
 
 
 def _rewrite_version(manifest: dict, old: str, new: str) -> int:
@@ -603,6 +620,8 @@ def _rehash(manifest: dict, name: str) -> tuple[int, int]:
     tasks: list[tuple[str, str]] = []
     if isinstance(manifest.get("url"), str):
         tasks.append(("hash", manifest["url"]))
+    if isinstance(manifest.get("url32"), str):
+        tasks.append(("hash32", manifest["url32"]))
     for arch, entry in (manifest.get("architecture") or {}).items():
         if isinstance(entry, dict) and isinstance(entry.get("url"), str):
             tasks.append((f"architecture.{arch}.hash", entry["url"]))
@@ -615,6 +634,8 @@ def _rehash(manifest: dict, name: str) -> tuple[int, int]:
             continue
         if key == "hash":
             manifest["hash"] = digest
+        elif key == "hash32":
+            manifest["hash32"] = digest
         else:
             arch = key.split(".")[1]
             manifest["architecture"][arch]["hash"] = digest
@@ -780,14 +801,18 @@ def _update_one(name: str, args: argparse.Namespace, root: Path, bucket: Path) -
         manifest["checkver"]["regex"] = args.checkver_regex
         changed.append("checkver.regex")
     for key, value in (
-        ("url", args.url),
-        ("url64", args.url64),
-        ("url_arm64", args.url_arm64),
+        ("url", getattr(args, "url", None)),
+        ("url32", getattr(args, "url32", None)),
+        ("url64", getattr(args, "url64", None)),
+        ("url_arm64", getattr(args, "url_arm64", None)),
     ):
         if value is None:
             continue
         if key == "url" and "architecture" not in manifest:
             manifest["url"] = value
+        elif key == "url32":
+            manifest.setdefault("architecture", OrderedDict())
+            manifest["architecture"].setdefault("32bit", OrderedDict())["url"] = value
         elif key == "url64":
             manifest.setdefault("architecture", OrderedDict())
             manifest["architecture"].setdefault("64bit", OrderedDict())["url"] = value
@@ -1133,9 +1158,11 @@ def build_parser() -> argparse.ArgumentParser:
     gen.add_argument("--license", help="SPDX identifier, or Proprietary")
     gen.add_argument("--comment", help="free text for the ## comment key")
     gen.add_argument("--url", help="single-architecture direct download URL")
+    gen.add_argument("--url32", help="32bit direct download URL")
     gen.add_argument("--url64", help="64bit direct download URL")
     gen.add_argument("--url-arm64", dest="url_arm64", help="arm64 direct download URL")
     gen.add_argument("--hash", dest="hash_value", help="sha256 (single architecture)")
+    gen.add_argument("--hash32", help="32bit sha256")
     gen.add_argument("--hash64", help="64bit sha256")
     gen.add_argument("--hash-arm64", dest="hash_arm64", help="arm64 sha256")
     gen.add_argument(
@@ -1145,6 +1172,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     gen.add_argument(
         "--hash-from-file", help="compute sha256 from a local file (offline)"
+    )
+    gen.add_argument(
+        "--hash32-from-file", help="compute 32bit sha256 from a local file (offline)"
     )
     gen.add_argument(
         "--hash-arm64-from-file",
@@ -1194,34 +1224,11 @@ def build_parser() -> argparse.ArgumentParser:
     gen.add_argument("--suggest")
     gen.add_argument("--depends")
     gen.add_argument("--installer-script", dest="installer_script")
-    gen.add_argument(
-        "--installer-file",
-        dest="installer_file",
-        help="run a file that came with the package instead of a script",
-    )
-    gen.add_argument(
-        "--installer-arg",
-        dest="installer_arg",
-        action="append",
-        help="argument for --installer-file, repeatable",
-    )
     gen.add_argument("--uninstaller-script", dest="uninstaller_script")
     gen.add_argument("--post-install", dest="post_install")
     gen.add_argument("--pre-install", dest="pre_install")
     gen.add_argument("--pre-uninstall", dest="pre_uninstall")
     gen.add_argument("--post-uninstall", dest="post_uninstall")
-    gen.add_argument(
-        "--msi-mode",
-        dest="msi_mode",
-        choices=["extract", "install"],
-        help="how to handle an .msi: unpack it (default) or run msiexec as admin",
-    )
-    gen.add_argument(
-        "--msi-arg",
-        dest="msi_arg",
-        action="append",
-        help="extra msiexec flag for --msi-mode install, repeatable",
-    )
     gen.add_argument("--psmodule-name", dest="psmodule_name")
     gen.add_argument("--psmodule-path", dest="psmodule_path")
     gen.add_argument(
@@ -1324,6 +1331,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="bump the version and rewrite the old hard-coded version in URLs",
     )
     upd.add_argument("--url")
+    upd.add_argument("--url32")
     upd.add_argument("--url64")
     upd.add_argument("--url-arm64", dest="url_arm64")
     upd.add_argument("--desc")
@@ -1428,7 +1436,11 @@ def main(argv: list[str] | None = None) -> int:
 
 
 # Profile overrides are injected last so they win over the baseline definitions.
-_fragment = Path(__file__).resolve().parent / "cli_profiles" / f"{_BUCKET}.py"
+_fragment = (
+    Path(__file__).resolve().parent
+    / "cli_profiles"
+    / f"{L.canonical_profile(_BUCKET)}.py"
+)
 if _fragment.exists():
     _cli_module = sys.modules[__name__]
     with L._no_bytecode():

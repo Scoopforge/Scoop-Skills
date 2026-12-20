@@ -16,7 +16,10 @@ Covered:
 9. GitHub token headers / redirect stripping live in sm_core for every profile,
    GitHub release probes use /releases/latest, and --all network sweeps run on a
    thread pool while keeping manifest order and a failure summary in the exit code;
-12. the self-test scans profile subdirectories for hard-coded Scoop roots.
+12. the self-test scans profile subdirectories for hard-coded Scoop roots;
+13. the nine portable official bucket names activate the shared `official`
+    profile with 32bit support, while main-plus keeps rejecting 32bit and
+    nonportable is rejected (it belongs to scoop-create-np).
 
 Every test writes only under a temporary directory; no real bucket is touched.
 Run: python -m unittest discover -s tests -v
@@ -41,7 +44,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scoop-create" / "scripts"
 SCRIPT = SCRIPTS / "scoop_manifest.py"
-PROFILES = ("main-plus", "extras-plus", "extras-cn")
+PROFILES = ("main-plus", "extras-plus", "extras-cn", "official")
 
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
@@ -896,6 +899,86 @@ class SelftestPathScanTests(_BaseCase):
         self.assertTrue(
             any("leak.py" in failure for failure in check.failures), check.failures
         )
+
+
+class OfficialBucketTests(_BaseCase):
+    def test_all_official_bucket_names_share_one_profile(self) -> None:
+        for bucket in L.OFFICIAL_BUCKETS:
+            with self.subTest(bucket=bucket):
+                L.activate(bucket)
+                self.assertEqual(L.ACTIVE_PROFILE, "official")
+                self.assertEqual(L.ACTIVE_BUCKET, bucket)
+                self.assertIn("32bit", L.ARCH_ORDER)
+                params = L.load_recipes()["param_docs"]
+                self.assertIn("url32", params)
+                self.assertIn("hash32", params)
+
+    def test_cli_accepts_official_bucket_names(self) -> None:
+        proc = _run_cli("main", "--help")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_nonportable_is_served_only_by_np_skill(self) -> None:
+        self.assertEqual(len(L.OFFICIAL_BUCKETS), 9)
+        self.assertNotIn("nonportable", L.OFFICIAL_BUCKETS)
+        self.assertNotIn("nonportable", L.PROFILES)
+        with self.assertRaises(ValueError):
+            L.activate("nonportable")
+        L.activate("official")
+        self.assertNotIn("github_exe_installer", L.BUILDERS)
+        params = L.load_recipes()["param_docs"]
+        for key in ("msi_mode", "msi_args", "installer_file", "installer_args"):
+            self.assertNotIn(key, params)
+
+    def test_portable_msi_builder_never_elevates(self) -> None:
+        L.activate("official")
+        spec = {
+            "name": "app",
+            "version": "1.2.3",
+            "desc": "Test app",
+            "homepage": "https://example.com",
+            "license": "MIT",
+            "url64": "https://example.com/app.msi#/setup.msi_",
+            "hash64": "a" * 64,
+        }
+        manifest = L.BUILDERS["github_msi"](dict(spec, msi_mode="install"))
+        text = L.dumps_manifest(manifest)
+        self.assertIn("Expand-MsiArchive", text)
+        self.assertNotIn("RunAs", text)
+        self.assertNotIn("is_admin", text)
+
+    def test_32bit_policy_is_per_profile(self) -> None:
+        L.activate("official")
+        self.assertEqual(L.arch_list("32bit+64bit"), ["32bit", "64bit"])
+        L.activate("main-plus")
+        with self.assertRaises(L.SmError):
+            L.arch_list("32bit+64bit")
+
+    def test_official_32bit_manifest_passes_lint(self) -> None:
+        L.activate("official")
+        spec = {
+            "name": "app",
+            "version": "1.2.3",
+            "desc": "Test app",
+            "homepage": "https://example.com",
+            "license": "MIT",
+            "arch": "32bit+64bit",
+            "url32": "https://example.com/app-1.2.3-32.zip",
+            "url64": "https://example.com/app-1.2.3-x64.zip",
+            "hash32": "2" * 64,
+            "hash64": "3" * 64,
+        }
+        manifest = L.BUILDERS["github_portable_zip"](spec)
+        block = manifest["architecture"]
+        self.assertEqual(list(block), ["32bit", "64bit"])
+        self.assertEqual(block["32bit"]["url"], spec["url32"])
+        self.assertEqual(block["32bit"]["hash"], spec["hash32"])
+        text = L.dumps_manifest(manifest)
+        errors = [
+            str(finding)
+            for finding in L.lint_manifest_text(text, "app")
+            if finding.severity == "error"
+        ]
+        self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":

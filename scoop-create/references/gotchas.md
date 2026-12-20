@@ -1,6 +1,6 @@
 # Gotchas
 
-This document is merged from the three bucket builds of the skill. Read the section for the bucket you are working on; shared mechanics are repeated per section so each bucket stays self-contained.
+This document is merged from the three custom bucket builds of the skill, plus the shared `official` profile. Read the section for the profile you are working on; shared mechanics are repeated per section so each profile stays self-contained.
 
 ## main-plus
 
@@ -22,13 +22,20 @@ a line as soon as a new one shows up -- this is where the density is.
   Cause: the environment is read on every run precisely so that one package
   works on every machine; a stored copy breaks that promise.
   Action: read `SCOOP`, then `Scoop`, at run time; never bake the result in.
-- **`arch 32bit` is refused on purpose, and upstream still carries it.**
-  Symptom: passing `32bit` fails with a deliberate message rather than a generic
-  typo complaint.
-  Cause: this bucket ships 64bit and arm64 only, so there is no `--url32` /
-  `--hash32` to accept it.
-  Action: use `64bit+arm64`. The 528 upstream files that still declare `32bit`
-  are survey data in `references/coverage.md`, not a supported option.
+- **`arch 32bit` is refused in main-plus, but supported in official buckets.**
+  Symptom: passing `32bit` to main-plus fails with a deliberate message; the
+  same value works in any of the nine portable official buckets.
+  Cause: main-plus ships 64bit and arm64 only; the shared `official` profile
+  adds `--url32` / `--hash32` / `--hash32-from-file`.
+  Action: in main-plus use `64bit+arm64`; in an official bucket pass
+  `--arch 32bit+64bit` with the matching URL and hash. The 528 upstream files
+  that declare `32bit` are survey data in `references/coverage.md`.
+- **Official buckets have no single README summary shape.**
+  Symptom: `gen --section` is ignored, or `upd --readme` skips the row.
+  Cause: the nine portable buckets use different tables; only recognised sections are
+  edited so unrelated cells stay byte-identical.
+  Action: pass `--section` only for a table this skill recognises, or update the
+  README row by hand; the command prints `[SKIP]` with the reason.
 - **A `{"script": ...}` checkver cannot be probed offline.**
   Symptom: `--checkver` reports that it cannot probe the manifest.
   Cause: the script form needs a live Scoop environment, which the command does

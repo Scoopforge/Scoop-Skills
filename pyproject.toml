@@ -46,5 +46,7 @@ combine-as-imports = true
 force-wrap-aliases = true
 
 [tool.ty.environment]
-# scripts insert their own directory into sys.path at runtime; mirror that here
-extra-paths = ["scoop-create/scripts"]
+# scripts insert their own directory into sys.path at runtime; mirror that here.
+# Both packages define `sm_core`; the nonportable copy is listed first because it
+# is a superset of the portable one, so either package's fragments resolve.
+extra-paths = ["scoop-create-np/scripts", "scoop-create/scripts"]
